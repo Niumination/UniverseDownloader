@@ -1,0 +1,365 @@
+"""Engine unduhan HTTP inti (M1).
+
+FR-10 atomic rename `.part` -> final; FR-11 resume `Range`; FR-12 retry
+backoff+jitter; FR-14 verifikasi ukuran + checksum; FR-18 dynamic
+segmentation multi-koneksi; PRD §8 tidak menyimpan secret; tidak mengunduh
+apa pun selain direct-file/unknown di M1.
+"""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import os
+import random
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .naming import filename_from_headers, safe_join
+from .probe import DEFAULT_UA, ProbeResult, probe
+from .source import NOT_YET_DOWNLOADABLE, SourceKind
+
+__all__ = ["DownloadResult", "DownloadError", "UnsupportedSource", "download", "CHUNK"]
+
+CHUNK = 64 * 1024
+_RETRYABLE_STATUS = {408, 425, 429, 500, 502, 503, 504}
+SEGMENT_THRESHOLD = 1 * 1024 * 1024   # di bawah ini single-stream
+
+
+class DownloadError(Exception):
+    """Gagal mengunduh setelah retry."""
+
+
+class UnsupportedSource(DownloadError):
+    """Kind sumber tidak diunduh di M1."""
+
+
+@dataclass
+class DownloadResult:
+    url: str
+    path: str
+    bytes: int
+    kind: SourceKind
+    filename: str
+    sha256: str | None = None
+    md5: str | None = None
+    resumed: bool = False
+    segments: int = 1
+    verified_size: bool | None = None
+    verified_checksum: bool | None = None
+    expected_checksum: str | None = None
+    retries: int = 0
+    metadata_path: str | None = None
+
+    def to_json(self) -> dict:
+        d = dict(self.__dict__)
+        d["kind"] = self.kind.value
+        return d
+
+
+def _hashes(data_path: Path) -> tuple[str, str]:
+    sha = hashlib.sha256()
+    md = hashlib.md5()
+    with open(data_path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            sha.update(block)
+            md.update(block)
+    return sha.hexdigest(), md.hexdigest()
+
+
+def _sleep_backoff(attempt: int) -> None:
+    base = 0.5 * (2 ** (attempt - 1))
+    time.sleep(base + random.uniform(0, 0.25))
+
+
+def _http_response(url: str, headers: dict, timeout: float, method: str = "GET") -> http.client.HTTPResponse:
+    parts = urlsplit(url)
+    conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(parts.hostname or "", parts.port, timeout=timeout)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    conn.request(method, path, headers=headers)
+    return conn.getresponse(), conn
+
+
+def _open_with_redirects(url: str, headers: dict, timeout: float, max_redirects: int = 10):
+    current = url
+    for _ in range(max_redirects + 1):
+        resp, conn = _http_response(current, headers, timeout)
+        if resp.status in (301, 302, 303, 307, 308):
+            loc = {k.lower(): v for k, v in resp.getheaders()}.get("location")
+            resp.read()
+            resp.close()
+            conn.close()
+            if not loc:
+                break
+            from urllib.parse import urljoin
+            current = urljoin(current, loc)
+            continue
+        return resp, conn, current
+    raise DownloadError(f"terlalu banyak redirect: {url}")
+
+
+def download(
+    url: str,
+    *,
+    output_dir: str | Path = ".",
+    filename: str | None = None,
+    connections: int = 4,
+    retry: int = 3,
+    timeout: float = 30.0,
+    headers: dict | None = None,
+    checksum: str | None = None,            # "sha256" | "md5" | None
+    expected_checksum: str | None = None,
+    progress=None,                          # callable(downloaded, total)
+    probe_result: ProbeResult | None = None,
+    write_metadata: bool = True,
+) -> DownloadResult:
+    """Unduh satu URL ke output_dir; kembalikan hasil terverifikasi.
+
+    M1 hanya `direct-file` + `unknown`. Source lain -> UnsupportedSource.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    user_headers = {"User-Agent": DEFAULT_UA, "Accept": "*/*"}
+    if headers:
+        user_headers.update(headers)
+
+    pr = probe_result or probe(url, headers=headers, timeout=timeout)
+    kind = pr.kind
+
+    if kind in NOT_YET_DOWNLOADABLE:
+        raise UnsupportedSource(
+            f"kind '{kind.value}' dideteksi tapi belum diunduh di M1; "
+            "butuh adapter milestone berikutnya."
+        )
+    if kind == SourceKind.WEB_PAGE:
+        raise UnsupportedSource(
+            "halaman web terdeteksi; M1 hanya direct-file. "
+            "Media sniffing/extractor streaming ada di milestone berikutnya."
+        )
+
+    # Nama file aman.
+    chosen = filename or pr.filename or filename_from_headers(pr.headers, pr.url, "download")
+    dest = safe_join(output_dir, chosen)
+    part = dest.with_name(dest.name + ".part")
+    meta_path = dest.with_name(dest.name + ".part.meta")
+
+    total = pr.content_length
+    supports_range = bool(pr.supports_range and pr.accept_ranges and total is not None)
+
+    retries_used = 0
+    resumed = False
+    segments = 1
+
+    existing_part = part.stat().st_size if part.exists() else 0
+
+    # Sudah ada file final identik? (dedup sederhana berdasar ukuran) -> skip
+    if dest.exists() and total is not None and dest.stat().st_size == total and existing_part == 0:
+        sha, md = _hashes(dest)
+        res = DownloadResult(url=pr.url, path=str(dest), bytes=dest.stat().st_size, kind=kind,
+                             filename=dest.name, sha256=sha, md5=md, verified_size=True,
+                             segments=1, resumed=False, retries=0)
+        if checksum:
+            res.verified_checksum = _checksum_ok(res, checksum, expected_checksum)
+        return res
+
+    if existing_part and not supports_range:
+        # Tidak bisa resume tanpa Range; mulai ulang.
+        try:
+            part.unlink()
+        except FileNotFoundError:
+            pass
+        existing_part = 0
+
+    if supports_range and total is not None and connections > 1 and total >= SEGMENT_THRESHOLD \
+            and existing_part == 0:
+        # Multi-segment fresh download.
+        segments = min(connections, max(1, total // (256 * 1024)))
+        _download_multiseg(pr.url, part, total, segments, user_headers, timeout, retry,
+                           progress=progress, retries_counter=lambda n: None)
+        resumed = False
+    else:
+        # Single stream (+ resume bila ada `.part` & supports_range).
+        start = existing_part if (supports_range and existing_part and existing_part < (total or 1 << 62)) else 0
+        if start:
+            resumed = True
+        _download_single(pr.url, part, start=start, total=total, headers=user_headers,
+                         timeout=timeout, retry=retry, progress=progress,
+                         retries_counter=lambda n: None)
+        segments = 1
+
+    # Verifikasi ukuran.
+    actual = part.stat().st_size if part.exists() else 0
+    verified_size = None
+    if total is not None:
+        verified_size = (actual == total)
+        if not verified_size:
+            raise DownloadError(f"ukuran tidak cocok: diunduh {actual} != total {total}")
+
+    # Atomic rename `.part` -> final.
+    os.replace(part, dest)
+    try:
+        if meta_path.exists():
+            meta_path.unlink()
+    except FileNotFoundError:
+        pass
+
+    sha, md = _hashes(dest)
+    result = DownloadResult(
+        url=pr.url, path=str(dest), bytes=actual, kind=kind, filename=dest.name,
+        sha256=sha, md5=md, resumed=resumed, segments=segments,
+        verified_size=verified_size, retries=retries_used,
+    )
+    if checksum:
+        result.verified_checksum = _checksum_ok(result, checksum, expected_checksum)
+        if result.verified_checksum is False:
+            raise DownloadError(f"checksum {checksum} tidak cocok untuk {dest}")
+    if write_metadata:
+        result.metadata_path = _write_metadata(result, meta_root=output_dir)
+    return result
+
+
+def _checksum_ok(result: DownloadResult, checksum: str, expected: str | None) -> bool | None:
+    got = result.sha256 if checksum.lower() == "sha256" else result.md5
+    if expected:
+        return got is not None and got.lower() == expected.lower().strip()
+    return None  # checksum dihitung & dilaporkan; tidak ada pembanding eksternal
+
+
+def _write_metadata(result: DownloadResult, *, meta_root: Path) -> str | None:
+    import json
+    meta_dir = meta_root / ".universedownloader" / "metadata"
+    try:
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        # Nama metadata tidak menyimpan secret; hanya info unduhan.
+        safe = result.filename.replace(os.sep, "_")
+        path = meta_dir / (safe + ".json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(result.to_json(), f, ensure_ascii=False, indent=2)
+        return str(path)
+    except OSError:
+        return None
+
+
+def _download_single(url, part, *, start, total, headers, timeout, retry, progress, retries_counter) -> None:
+    h = dict(headers)
+    if start:
+        h["Range"] = f"bytes={start}-"
+    attempt = 0
+    while True:
+        try:
+            resp, conn, _final = _open_with_redirects(url, h, timeout)
+            try:
+                status = resp.status
+                if start and status != 206:
+                    # server tidak hormati Range -> mulai ulang
+                    start = 0
+                    h.pop("Range", None)
+                    mode_truncate = True
+                else:
+                    mode_truncate = (start == 0)
+                written = start
+                # buka file
+                flag = "r+b" if (part.exists() and not mode_truncate) else "wb"
+                with open(part, flag) as out:
+                    if start and not mode_truncate:
+                        out.seek(start)
+                    else:
+                        out.truncate(0)
+                    while True:
+                        chunk = resp.read(CHUNK)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        written += len(chunk)
+                        if progress:
+                            progress(written, total)
+                return
+            finally:
+                resp.close()
+                conn.close()
+        except (http.client.HTTPException, OSError, socket.timeout) as exc:
+            attempt += 1
+            retries_counter(attempt)
+            if attempt > retry:
+                raise DownloadError(f"gagal stream setelah {retry} retry: {exc}") from exc
+            # recompute resume offset dari file
+            start = part.stat().st_size if part.exists() and start is not None else start
+            if start:
+                h["Range"] = f"bytes={start}-"
+            _sleep_backoff(attempt)
+
+
+def _download_multiseg(url, part, total, segments, headers, timeout, retry, progress, retries_counter) -> None:
+    # pre-allocate
+    with open(part, "wb") as f:
+        f.truncate(total)
+    seg_size = total // segments
+    bounds = []
+    for i in range(segments):
+        s = i * seg_size
+        e = total - 1 if i == segments - 1 else (i + 1) * seg_size - 1
+        bounds.append((s, e))
+
+    done = [0] * segments
+    done_lock = threading.Lock()
+    errors: list = []
+
+    def worker(idx, s, e):
+        nonlocal errors
+        h = dict(headers)
+        h["Range"] = f"bytes={s}-{e}"
+        attempt = 0
+        want = e - s + 1
+        try:
+            while True:
+                try:
+                    resp, conn, _f = _open_with_redirects(url, h, timeout)
+                    try:
+                        if resp.status not in (206, 200):
+                            raise DownloadError(f"range status {resp.status}")
+                        got = 0
+                        pos = s
+                        fd = os.open(part, os.O_WRONLY)
+                        try:
+                            while got < want:
+                                chunk = resp.read(min(CHUNK, want - got))
+                                if not chunk:
+                                    break
+                                os.pwrite(fd, chunk, pos)
+                                pos += len(chunk)
+                                got += len(chunk)
+                        finally:
+                            os.close(fd)
+                        if got < want:
+                            raise DownloadError(f"segmen {idx} pendek: {got}<{want}")
+                        with done_lock:
+                            done[idx] = want
+                            if progress:
+                                progress(sum(done), total)
+                        return
+                    finally:
+                        resp.close()
+                        conn.close()
+                except (http.client.HTTPException, OSError, socket.timeout, DownloadError) as exc:
+                    attempt += 1
+                    retries_counter(attempt)
+                    if attempt > retry:
+                        raise DownloadError(f"segmen {idx} gagal: {exc}") from exc
+                    _sleep_backoff(attempt)
+        except Exception as exc:  # kumpulkan, jangan crash thread diam-diam
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i, s, e)) for i, (s, e) in enumerate(bounds)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise DownloadError(f"multi-segmen gagal: {errors[0]}")

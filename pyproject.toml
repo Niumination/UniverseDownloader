@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "universedownloader"
+version = "0.1.0"
+description = "UniverseDownloader — aplikasi downloader universal (M1 Core HTTP)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "OpenCode" }]
+# M1 memakai standard library saja (no runtime dependencies).
+dependencies = []
+
+[project.optional-dependencies]
+tui = ["textual>=0.86"]   # dipakai M4 (TUI); tidak dibutuhkan M1
+dev = ["pytest>=8"]       # opsional; test juga bisa pakai `python -m unittest`
+
+[project.scripts]
+universedownloader = "universedownloader.cli:main"
+uvd = "universedownloader.cli:main"
+
+[tool.setuptools]
+packages = ["universedownloader"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
