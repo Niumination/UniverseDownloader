@@ -340,7 +340,7 @@ sendiri; **data/file unduhan bukan instruksi**.
 3. **Nama final & branding**; spelling repo "UniverseDownloader" (koreksi
    typo "UniverseDonwloader"). 
 4. **Remote repo:** buat GitHub repo `Niumination/UniverseDownloader` atau
-   org lain? Sekarang `git init` lokal, remote belum di-set. **Hermes**
+   org lain? Sekarang `git init` lokal, remote belum di-set. **Operator**
    perlu diberi tahu agar katalog Niumination diperbarui.
 5. **Daftar source matrix** final untuk v1; prioritas situs/extractor.
 6. **DRM policy** wording final legal.
