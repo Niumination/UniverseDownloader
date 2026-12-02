@@ -106,6 +106,9 @@ diakses**; batas keras hanya Non-goals §4.
   `Content-Disposition`, `Accept-Ranges`) sebelum unduhan penuh.
 - **FR-05** Fallback: sumber tak dikenal → mesin HTTP generik; halaman web
   tanpa extractor spesifik → scan tautan file obvious (opsional).
+- **FR-06** **Media sniffing halaman (fallback):** scan `<video>/<source>/
+  <track>`, atribut `src`/`data-*`, konfigurasi player JS untuk menemukan
+  kandidat stream/file sebelum menyerah; (detail FR-19).
 
 ### 7.2 Unduhan inti
 
@@ -126,15 +129,38 @@ diakses**; batas keras hanya Non-goals §4.
   agent; proxy; timeout; redirect policy; TLS verify (default on).
 - **FR-17** Redirect & mirror: ikuti redirect; dukung daftar mirror/fallback
   URL per job; (inspirasi: `anichin-dl` mirrors + host health).
+- **FR-18** **Dynamic segmentation kuat (pola IDM):** split file N segmen,
+  multi-koneksi paralel, re-split dinamis + reassign koneksi idle; reuse
+  koneksi persistent tanpa re-login per chunk; butuh server
+  `Accept-Ranges: bytes` + `Content-Length`; fallback single-stream bila
+  tidak; (lihat `docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`).
+- **FR-19** **Media sniffing / grabber (pola IDM + UC Browser):** sniff
+  trafik halaman & pemain; deteksi kandidat stream (`Content-Type`
+  `video/*`/`audio/*`/`application/x-mpegURL`/`application/dash+xml`;
+  ekstensi `.mp4 .webm .mkv .m3u8 .mpd .ts .flv .mp3 .m4a .aac`;
+  `<video>/<source>/<track>`; konfigurasi JS player; HLS `.m3u8` / DASH
+  `.mpd`; segmen `.ts`/`.m4s`; `blob:`/MSE → sniff segmen jaringan, bukan
+  URL `blob:`); tampilkan pilihan kualitas; unduh **tanpa opsi download
+  resmi hanya bila stream boleh diakses & tidak di-DRM**; **tidak bypass
+  DRM/auth**; batas konten tetap berlaku.
+- **FR-20** **Session capture opt-in (aman):** teruskan cookies/referer/
+  user-agent/header relevan dari browser/pemain untuk akses yang sah;
+  **tidak** mengambil kredensial; **tidak** menyimpan secret di repo/log;
+  kredensial hanya milik pengguna; (inspirasi IDM Integration Module).
+- **FR-21** **Rekonstruksi streaming + remux:** HLS baca master/media
+  playlist, unduh segmen berurutan (`.ts`/`.m4s`), pilih satu variant
+  konsisten, remux FFmpeg `-c copy` ke MP4 bila codec cocok; DASH unduh
+  video + audio terpisah lalu mux; **ClearKey** hanya bila bukan DRM;
+  **tidak** Widevine/PlayReady/FairPlay; integritas segmen + laporan.
 
 ### 7.3 Output
 
-- **FR-20** **Template nama & path**: variabel (nama sumber, judul, domain,
+- **FR-24** **Template nama & path**: variabel (nama sumber, judul, domain,
   tanggal, ekstensi, id, indeks); sanitasi nama file lintas platform.
-- **FR-21** Folder output konfigurasi; layout per domain/sumber opsional.
-- **FR-22** Simpan **metadata** (`.json`) per unduhan: URL asal, waktu,
+- **FR-25** Folder output konfigurasi; layout per domain/sumber opsional.
+- **FR-26** Simpan **metadata** (`.json`) per unduhan: URL asal, waktu,
   headers relevan, hash, ukuran, mesin yang dipakai; tidak menyimpan secret.
-- **FR-23** Pilihan sidecar: subtitle, thumbnail, deskripsi, nfo (bila
+- **FR-27** Pilihan sidecar: subtitle, thumbnail, deskripsi, nfo (bila
   source menyediakan).
 
 ### 7.4 Antrean & kontrol
