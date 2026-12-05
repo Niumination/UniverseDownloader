@@ -1,8 +1,9 @@
 # UniverseDownloader
 
 **Universal downloader** — satu pintu unduh apa pun dari internet.
-Status repo: **M1 Core HTTP** (PRD `docs/PRD.md`, riset
-`docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`).
+Status repo: **M1 Core HTTP + M2 Source Adapters** (PRD `docs/PRD.md`, riset
+`docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`, laporan M2
+`docs/reports/2026-12-06-m2-source-adapters.md`).
 
 ## M1 (terpasang)
 
@@ -16,10 +17,16 @@ Status repo: **M1 Core HTTP** (PRD `docs/PRD.md`, riset
   diketahui, **checksum** (sha256/md5), **ukuran** terverifikasi, penamaan
   aman + template, **antrean persisten** (`add`/`list`/`run`/`clear`),
   `--json`, header kustom opt-in.
-- **Belum** di M1 (lihat PRD milestone berikutnya): extractor halaman
-  streaming (FR-19/21), HLS/DASH, torrent, FTP/SFTP/cloud, **TUI**,
-  **media sniffing**, **browser extension**, GUI. M1 hanya **direct-file**
-  + fallback HTTP; source lain **dideteksi & dilaporkan**, belum diunduh.
+- **M2 (terpasang):** unduh **HLS** (master→variant bandwidth tertinggi,
+  segmen digabung `.ts`/`.mp4`) dan **DASH** (SegmentTemplate/List, video
+  bandwidth tertinggi + audio; mux `ffmpeg -c copy` bila tersedia,
+  selain itu berkas terpisah), **scan halaman** untuk kandidat stream
+  eksplisit di markup, **enclosure feed** RSS/Atom, dan **FTP/FTPS**;
+  opsi `--max-segments` untuk cuplikan stream (`partial=true`).
+  Stream terenkripsi DRM ditolak eksplisit.
+- **Belum** (milestone berikutnya di PRD): torrent/magnet, SFTP, cloud,
+  git, extractor situs gaya yt-dlp (M3), **TUI** (M4), **browser
+  extension**, GUI. Sumber itu **dideteksi & dilaporkan**, belum diunduh.
 
 ## Install
 

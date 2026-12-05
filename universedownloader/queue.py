@@ -24,6 +24,7 @@ class QueueJob:
     filename: str | None = None
     connections: int = 4
     retry: int = 3
+    max_segments: int | None = None
     status: JobStatus = "queued"
     added: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)

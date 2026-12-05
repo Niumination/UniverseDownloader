@@ -18,9 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .naming import filename_from_headers, safe_join
+from .naming import filename_from_headers, filename_from_url, safe_join
 from .probe import DEFAULT_UA, ProbeResult, probe
 from .source import NOT_YET_DOWNLOADABLE, SourceKind
+from .streams import (
+    DrmUnsupported, download_dash, download_ftp, download_hls,
+    extract_feed_enclosures, fetch_text, scan_page_candidates,
+)
 
 __all__ = ["DownloadResult", "DownloadError", "UnsupportedSource", "download", "CHUNK"]
 
@@ -53,6 +57,8 @@ class DownloadResult:
     expected_checksum: str | None = None
     retries: int = 0
     metadata_path: str | None = None
+    partial: bool = False
+    stream_note: str = ""
 
     def to_json(self) -> dict:
         d = dict(self.__dict__)
@@ -118,10 +124,14 @@ def download(
     progress=None,                          # callable(downloaded, total)
     probe_result: ProbeResult | None = None,
     write_metadata: bool = True,
+    max_segments: int | None = None,        # batas segmen stream (cuplikan/uji)
+    _depth: int = 0,                        # penjaga rekursi halaman/feed
 ) -> DownloadResult:
     """Unduh satu URL ke output_dir; kembalikan hasil terverifikasi.
 
-    M1 hanya `direct-file` + `unknown`. Source lain -> UnsupportedSource.
+    M1: `direct-file` + `unknown`. M2: HLS/DASH (FR-21), scan halaman
+    (FR-06/19), enclosure feed, FTP/FTPS. Lainnya -> UnsupportedSource.
+    Konten DRM ditolak eksplisit, tidak pernah di-bypass.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -133,15 +143,79 @@ def download(
     pr = probe_result or probe(url, headers=headers, timeout=timeout)
     kind = pr.kind
 
+    def _stream_result(sres) -> DownloadResult:
+        sha, md = _hashes(sres.path)
+        res = DownloadResult(
+            url=pr.url, path=str(sres.path), bytes=sres.total_bytes, kind=kind,
+            filename=sres.path.name, sha256=sha, md5=md, segments=sres.segments,
+            retries=sres.retries, partial=sres.partial, stream_note=sres.note,
+        )
+        if checksum:
+            res.verified_checksum = _checksum_ok(res, checksum, expected_checksum)
+            if res.verified_checksum is False:
+                raise DownloadError(f"checksum {checksum} tidak cocok untuk {sres.path}")
+        if write_metadata:
+            res.metadata_path = _write_metadata(res, meta_root=output_dir)
+        return res
+
+    def _stem_hint() -> str:
+        raw = filename or pr.filename or "stream"
+        return Path(raw).stem or "stream"
+
+    if kind in (SourceKind.STREAM_HLS, SourceKind.STREAM_DASH):
+        try:
+            if kind == SourceKind.STREAM_HLS:
+                sres = download_hls(pr.url, output_dir, stem=_stem_hint(), headers=user_headers,
+                                    timeout=timeout, retry=retry, max_segments=max_segments)
+            else:
+                sres = download_dash(pr.url, output_dir, stem=_stem_hint(), headers=user_headers,
+                                     timeout=timeout, retry=retry, max_segments=max_segments)
+        except DrmUnsupported as e:
+            raise UnsupportedSource(str(e)) from e
+        except OSError as e:
+            raise DownloadError(str(e)) from e
+        return _stream_result(sres)
+
+    if kind == SourceKind.FTP:
+        ftp_dest = safe_join(output_dir, filename or filename_from_url(pr.url, "ftp-download"))
+        try:
+            sres = download_ftp(pr.url, ftp_dest, timeout=timeout)
+        except Exception as e:
+            raise DownloadError(f"gagal FTP: {e}") from e
+        return _stream_result(sres)
+
+    if kind in (SourceKind.WEB_PAGE, SourceKind.FEED):
+        if _depth >= 2:
+            raise UnsupportedSource("batas rantai halaman/feed tercapai")
+        try:
+            text, final_url, _r = fetch_text(pr.url, headers=user_headers, timeout=timeout, retry=retry)
+        except OSError as e:
+            raise DownloadError(str(e)) from e
+        if kind == SourceKind.FEED:
+            from urllib.parse import urljoin as _uj
+            encs = extract_feed_enclosures(text)
+            if not encs:
+                raise UnsupportedSource("feed tanpa enclosure yang bisa diunduh")
+            target = _uj(final_url, encs[0])
+        else:
+            cands = [c for c in scan_page_candidates(text, final_url)
+                     if c not in (pr.url, url)]
+            if not cands:
+                raise UnsupportedSource(
+                    "halaman web terdeteksi; tidak ada kandidat stream/file "
+                    "eksplisit di markup halaman.")
+            target = cands[0]
+        return download(target, output_dir=output_dir, filename=filename,
+                        connections=connections, retry=retry, timeout=timeout,
+                        headers=headers, checksum=checksum,
+                        expected_checksum=expected_checksum,
+                        write_metadata=write_metadata, max_segments=max_segments,
+                        _depth=_depth + 1)
+
     if kind in NOT_YET_DOWNLOADABLE:
         raise UnsupportedSource(
-            f"kind '{kind.value}' dideteksi tapi belum diunduh di M1; "
+            f"kind '{kind.value}' dideteksi tapi belum diunduh; "
             "butuh adapter milestone berikutnya."
-        )
-    if kind == SourceKind.WEB_PAGE:
-        raise UnsupportedSource(
-            "halaman web terdeteksi; M1 hanya direct-file. "
-            "Media sniffing/extractor streaming ada di milestone berikutnya."
         )
 
     # Nama file aman.

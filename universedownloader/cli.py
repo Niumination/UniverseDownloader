@@ -55,6 +55,7 @@ def _download_one(url, args, headers) -> dict:
             headers=headers,
             checksum=args.checksum,
             expected_checksum=args.expected_checksum,
+            max_segments=getattr(args, "max_segments", None),
         )
         return {"url": url, "ok": True, **res.to_json()}
     except UnsupportedSource as e:
@@ -77,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--name", default=None, help="nama file paksa")
         sp.add_argument("--connections", type=int, default=4, help="multi-koneksi per file")
         sp.add_argument("--retry", type=int, default=3)
+        sp.add_argument("--max-segments", type=int, default=None,
+                        help="batasi jumlah segmen stream (default: semua)")
         sp.add_argument("--timeout", type=float, default=30.0)
         sp.add_argument("--checksum", choices=["sha256", "md5"], default=None)
         sp.add_argument("--expected-checksum", default=None)
@@ -93,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--name", default=None)
     a.add_argument("--connections", type=int, default=4)
     a.add_argument("--retry", type=int, default=3)
+    a.add_argument("--max-segments", type=int, default=None)
     a.add_argument("--json", action="store_true")
 
     l = sub.add_parser("list", help="tampilkan antrean")
@@ -167,7 +171,8 @@ def main(argv: list[str] | None = None) -> int:
                 _emit({"url": u, "ok": False, "error": str(e)}, args.json)
                 continue
             job = q.add(u, output_dir=args.output, filename=args.name,
-                        connections=args.connections, retry=args.retry)
+                        connections=args.connections, retry=args.retry,
+                        max_segments=args.max_segments)
             added.append(job.to_json())
         _emit({"added": added, "queue_size": len(q.list())}, args.json)
         return 0
@@ -199,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                     job.url, output_dir=job.output_dir, filename=job.filename,
                     connections=job.connections, retry=job.retry, timeout=args.timeout,
                     headers=headers, checksum=args.checksum,
+                    max_segments=getattr(job, "max_segments", None),
                 )
                 q.update(job.id, status="completed", result_path=res.path, error=None)
                 results.append({"id": job.id, "ok": True, "path": res.path})

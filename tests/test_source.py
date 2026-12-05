@@ -11,6 +11,9 @@ class TestSource(unittest.TestCase):
         self.assertEqual(detect_kind_from_url("http://x/v.m3u8"), SourceKind.STREAM_HLS)
         self.assertEqual(detect_kind_from_url("http://x/v.mpd"), SourceKind.STREAM_DASH)
         self.assertEqual(classify("http://x/v", content_type="application/x-mpegURL"), SourceKind.STREAM_HLS)
+        # Beberapa CDN (mis. Mux) memakai audio/mpegurl untuk playlist HLS;
+        # itu harus stream-hls, bukan direct-file dari cabang audio/*.
+        self.assertEqual(classify("http://x/v.m3u8", content_type="audio/mpegurl"), SourceKind.STREAM_HLS)
         self.assertEqual(classify("http://x/v", content_type="application/dash+xml"), SourceKind.STREAM_DASH)
         self.assertEqual(classify("http://x/v", body_sample=b"#EXTM3U\n#EXT-X-"), SourceKind.STREAM_HLS)
 

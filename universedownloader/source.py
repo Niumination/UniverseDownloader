@@ -52,7 +52,8 @@ _FEED_EXTS = {".rss", ".atom"}
 # Host repo persis (bukan substring di mana pun dalam URL).
 _GIT_HOSTS = {"github.com", "gitlab.com", "bitbucket.org"}
 
-_HLS_TYPES = {"application/x-mpegurl", "application/vnd.apple.mpegurl"}
+_HLS_TYPES = {"application/x-mpegurl", "application/vnd.apple.mpegurl",
+              "audio/mpegurl", "audio/x-mpegurl", "application/mpegurl"}
 _DASH_TYPES = {"application/dash+xml"}
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 _FEED_TYPES = {"application/rss+xml", "application/atom+xml", "application/feed+json"}
@@ -189,10 +190,11 @@ def _looks_like_dash(body: bytes) -> bool:
     return b"<mpd" in head
 
 
-# Sumber yang dikenali tapi BELUM diunduh di M1.
+# Sumber yang dikenali tapi BELUM diunduh (adapter milestone berikutnya).
+# HLS/DASH/FTP/FEED + scan halaman kini ditangani di download.py (M2).
 NOT_YET_DOWNLOADABLE = {
-    SourceKind.STREAM_HLS, SourceKind.STREAM_DASH, SourceKind.TORRENT, SourceKind.MAGNET,
-    SourceKind.FTP, SourceKind.SFTP, SourceKind.CLOUD, SourceKind.GIT, SourceKind.FEED,
+    SourceKind.TORRENT, SourceKind.MAGNET,
+    SourceKind.SFTP, SourceKind.CLOUD, SourceKind.GIT,
 }
 
 _WS = re.compile(r"\s+")
