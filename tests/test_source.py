@@ -39,6 +39,12 @@ class TestSource(unittest.TestCase):
                      content_type="text/plain; charset=utf-8"),
             SourceKind.DIRECT_FILE,
         )
+        # Tanpa ekstensi + text/plain juga berkas langsung (bukan unknown).
+        self.assertEqual(
+            classify("https://raw.githubusercontent.com/python/cpython/main/LICENSE",
+                     content_type="text/plain; charset=utf-8"),
+            SourceKind.DIRECT_FILE,
+        )
         self.assertEqual(detect_kind_from_url("https://github.com/python/cpython"), SourceKind.GIT)
         self.assertEqual(detect_kind_from_url("https://example.com/repo.git"), SourceKind.GIT)
 

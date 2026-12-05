@@ -179,6 +179,7 @@ class TestDownload(unittest.TestCase):
             self.assertEqual(r.bytes, len(PAYLOAD))
             self.assertTrue(r.verified_size)
             self.assertEqual(r.sha256, hashlib.sha256(PAYLOAD).hexdigest())
+            self.assertGreaterEqual(r.retries, 1)  # penghitung retry terisi nyata
         finally:
             srv.shutdown(); srv.server_close()
 

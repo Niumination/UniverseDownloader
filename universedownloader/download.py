@@ -153,7 +153,16 @@ def download(
     total = pr.content_length
     supports_range = bool(pr.supports_range and pr.accept_ranges and total is not None)
 
-    retries_used = 0
+    # Penghitung retry nyata: setiap percobaan ulang (single-stream maupun
+    # per-segmen multi-stream) menambahkannya. Diproteksi lock karena
+    # worker multi-segmen memanggilnya dari banyak thread.
+    _retries = [0]
+    _retries_lock = threading.Lock()
+
+    def _bump_retry(_n=None):
+        with _retries_lock:
+            _retries[0] += 1
+
     resumed = False
     segments = 1
 
@@ -182,7 +191,7 @@ def download(
         # Multi-segment fresh download.
         segments = min(connections, max(1, total // (256 * 1024)))
         _download_multiseg(pr.url, part, total, segments, user_headers, timeout, retry,
-                           progress=progress, retries_counter=lambda n: None)
+                           progress=progress, retries_counter=_bump_retry)
         resumed = False
     else:
         # Single stream (+ resume bila ada `.part` & supports_range).
@@ -191,7 +200,7 @@ def download(
             resumed = True
         _download_single(pr.url, part, start=start, total=total, headers=user_headers,
                          timeout=timeout, retry=retry, progress=progress,
-                         retries_counter=lambda n: None)
+                         retries_counter=_bump_retry)
         segments = 1
 
     # Verifikasi ukuran.
@@ -214,7 +223,7 @@ def download(
     result = DownloadResult(
         url=pr.url, path=str(dest), bytes=actual, kind=kind, filename=dest.name,
         sha256=sha, md5=md, resumed=resumed, segments=segments,
-        verified_size=verified_size, retries=retries_used,
+        verified_size=verified_size, retries=_retries[0],
     )
     if checksum:
         result.verified_checksum = _checksum_ok(result, checksum, expected_checksum)

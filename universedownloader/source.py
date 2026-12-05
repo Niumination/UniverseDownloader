@@ -152,6 +152,11 @@ def classify(
         return SourceKind.DIRECT_FILE
     if ct.startswith("text/html"):
         return SourceKind.WEB_PAGE
+    if ct.startswith("text/"):
+        # text/plain, text/csv, dst. pada URL tanpa ekstensi (mis. berkas
+        # LICENSE di raw host) adalah berkas langsung, bukan halaman web
+        # dan bukan "unknown". HTML sudah ditangani tepat di atas.
+        return SourceKind.DIRECT_FILE
 
     # Bila URL punya petunjuk kuat, pakai itu; else fallback.
     if url_kind in (SourceKind.STREAM_HLS, SourceKind.STREAM_DASH, SourceKind.TORRENT,
