@@ -69,7 +69,7 @@ def _download_one(url, args, headers) -> dict:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="universedownloader",
-        description="UniverseDownloader — downloader universal (M1 Core HTTP).",
+        description="UniverseDownloader — downloader universal (CLI + TUI).",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="command")
@@ -124,6 +124,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("-o", "--output", default="./downloads")
     c.add_argument("--json", action="store_true")
 
+    t = sub.add_parser("tui", help="buka antarmuka TUI (butuh extra textual)")
+    t.add_argument("urls", nargs="*")
+    t.add_argument("-o", "--output", default="./downloads")
+
     pr = sub.add_parser("probe", help="probe sumber tanpa mengunduh")
     pr.add_argument("urls", nargs="+")
     pr.add_argument("--header", action="append", default=None)
@@ -138,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
 
     # Dukung `universedownloader URL...` tanpa subcommand 'download'.
-    known = {"download", "add", "list", "run", "clear", "probe", "--version", "-h", "--help"}
+    known = {"download", "add", "list", "run", "clear", "probe", "tui", "--version", "-h", "--help"}
     if argv and argv[0] not in known:
         argv = ["download"] + argv
 
@@ -168,6 +172,16 @@ def main(argv: list[str] | None = None) -> int:
             })
         for o in out:
             _emit(o, args.json)
+        return 0
+
+    if args.command == "tui":
+        try:
+            from .tui import UniverseDownloaderApp
+        except ImportError as e:
+            print(f"Textual tidak terpasang ({e}). Pasang dengan: pip install 'universedownloader[tui]'",
+                  file=sys.stderr)
+            return 2
+        UniverseDownloaderApp(output_dir=args.output, urls=args.urls).run()
         return 0
 
     q = Queue(_queue_path(args.output))
