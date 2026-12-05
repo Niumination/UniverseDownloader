@@ -25,6 +25,8 @@ class QueueJob:
     connections: int = 4
     retry: int = 3
     max_segments: int | None = None
+    use_extractor: bool | None = None
+    cookies: str | None = None
     status: JobStatus = "queued"
     added: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)

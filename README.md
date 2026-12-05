@@ -1,9 +1,11 @@
 # UniverseDownloader
 
 **Universal downloader** — satu pintu unduh apa pun dari internet.
-Status repo: **M1 Core HTTP + M2 Source Adapters** (PRD `docs/PRD.md`, riset
+Status repo: **M1 Core HTTP + M2 Source Adapters + M3 Extractor Engine**
+(PRD `docs/PRD.md`, riset
 `docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`, laporan M2
-`docs/reports/2026-12-06-m2-source-adapters.md`).
+`docs/reports/2026-12-06-m2-source-adapters.md`, laporan M3
+`docs/reports/2026-12-06-m3-extractor-engine.md`).
 
 ## M1 (terpasang)
 
@@ -24,8 +26,13 @@ Status repo: **M1 Core HTTP + M2 Source Adapters** (PRD `docs/PRD.md`, riset
   eksplisit di markup, **enclosure feed** RSS/Atom, dan **FTP/FTPS**;
   opsi `--max-segments` untuk cuplikan stream (`partial=true`).
   Stream terenkripsi DRM ditolak eksplisit.
+- **M3 (terpasang):** engine extractor membungkus **yt-dlp** (probe &
+  unduh media tunggal, `--extract` paksa lewat `--extractor`, fallback
+  otomatis setelah scan halaman kosong, `--cookies` opt-in) dan adapter
+  **gallery-dl** (live belum teruji: binary tidak terpasang di mesin
+  pengembang). Kegagalan situs dilaporkan apa adanya.
 - **Belum** (milestone berikutnya di PRD): torrent/magnet, SFTP, cloud,
-  git, extractor situs gaya yt-dlp (M3), **TUI** (M4), **browser
+  git, playlist multi-berkas, **TUI** (M4), **browser
   extension**, GUI. Sumber itu **dideteksi & dilaporkan**, belum diunduh.
 
 ## Install

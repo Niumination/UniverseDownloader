@@ -200,7 +200,10 @@ class TestDownload(unittest.TestCase):
         srv, port = make_server(Html)
         try:
             with self.assertRaises(UnsupportedSource):
-                download(f"http://127.0.0.1:{port}/page", output_dir=self.tmp, timeout=10)
+                # Extractor dimatikan eksplisit agar uji ini deterministik
+                # (tidak bergantung binary yt-dlp terpasang di mesin).
+                download(f"http://127.0.0.1:{port}/page", output_dir=self.tmp, timeout=10,
+                         use_extractor=False)
         finally:
             srv.shutdown(); srv.server_close()
 

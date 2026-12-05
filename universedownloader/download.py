@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 from .naming import filename_from_headers, filename_from_url, safe_join
 from .probe import DEFAULT_UA, ProbeResult, probe
 from .source import NOT_YET_DOWNLOADABLE, SourceKind
+from .extractor import (
+    ExtractorError, ExtractorUnavailable, download_extracted, download_gallery,
+)
 from .streams import (
     DrmUnsupported, download_dash, download_ftp, download_hls,
     extract_feed_enclosures, fetch_text, scan_page_candidates,
@@ -125,6 +128,9 @@ def download(
     probe_result: ProbeResult | None = None,
     write_metadata: bool = True,
     max_segments: int | None = None,        # batas segmen stream (cuplikan/uji)
+    use_extractor: bool | None = None,      # None=auto fallback, True=paksa dulu, False=off
+    extractor_path: str | None = None,      # path binary yt-dlp eksplisit (uji)
+    cookies: str | None = None,             # path berkas cookies milik pemanggil (opt-in)
     _depth: int = 0,                        # penjaga rekursi halaman/feed
 ) -> DownloadResult:
     """Unduh satu URL ke output_dir; kembalikan hasil terverifikasi.
@@ -187,6 +193,15 @@ def download(
     if kind in (SourceKind.WEB_PAGE, SourceKind.FEED):
         if _depth >= 2:
             raise UnsupportedSource("batas rantai halaman/feed tercapai")
+        extractor_errors: list[str] = []
+        # Mode paksa: extractor situs didahulukan sebelum scan markup.
+        if kind == SourceKind.WEB_PAGE and use_extractor is True:
+            try:
+                sres = download_extracted(pr.url, output_dir, headers=user_headers,
+                                          cookies=cookies, executable=extractor_path)
+                return _stream_result(sres)
+            except (ExtractorUnavailable, ExtractorError) as e:
+                extractor_errors.append(f"yt-dlp: {e}")
         try:
             text, final_url, _r = fetch_text(pr.url, headers=user_headers, timeout=timeout, retry=retry)
         except OSError as e:
@@ -200,17 +215,41 @@ def download(
         else:
             cands = [c for c in scan_page_candidates(text, final_url)
                      if c not in (pr.url, url)]
-            if not cands:
-                raise UnsupportedSource(
-                    "halaman web terdeteksi; tidak ada kandidat stream/file "
-                    "eksplisit di markup halaman.")
-            target = cands[0]
+            if cands:
+                target = cands[0]
+                return download(target, output_dir=output_dir, filename=filename,
+                                connections=connections, retry=retry, timeout=timeout,
+                                headers=headers, checksum=checksum,
+                                expected_checksum=expected_checksum,
+                                write_metadata=write_metadata, max_segments=max_segments,
+                                use_extractor=use_extractor, extractor_path=extractor_path,
+                                cookies=cookies, _depth=_depth + 1)
+            # Scan markup kosong: fallback extractor (M3), kecuali dimatikan.
+            if use_extractor is not False:
+                try:
+                    sres = download_extracted(pr.url, output_dir, headers=user_headers,
+                                              cookies=cookies, executable=extractor_path)
+                    return _stream_result(sres)
+                except (ExtractorUnavailable, ExtractorError) as e:
+                    extractor_errors.append(f"yt-dlp: {e}")
+                try:
+                    sres = download_gallery(pr.url, output_dir, stem=_stem_hint(),
+                                            headers=user_headers, cookies=cookies,
+                                            retry=retry)
+                    return _stream_result(sres)
+                except (ExtractorUnavailable, ExtractorError, OSError) as e:
+                    extractor_errors.append(f"gallery-dl: {e}")
+            detail = "; ".join(extractor_errors)[:400] if extractor_errors else "extractor dimatikan"
+            raise UnsupportedSource(
+                "halaman web terdeteksi; tidak ada kandidat stream/file "
+                f"eksplisit di markup, dan extractor gagal: {detail}")
         return download(target, output_dir=output_dir, filename=filename,
                         connections=connections, retry=retry, timeout=timeout,
                         headers=headers, checksum=checksum,
                         expected_checksum=expected_checksum,
                         write_metadata=write_metadata, max_segments=max_segments,
-                        _depth=_depth + 1)
+                        use_extractor=use_extractor, extractor_path=extractor_path,
+                        cookies=cookies, _depth=_depth + 1)
 
     if kind in NOT_YET_DOWNLOADABLE:
         raise UnsupportedSource(

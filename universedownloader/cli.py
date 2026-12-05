@@ -56,6 +56,8 @@ def _download_one(url, args, headers) -> dict:
             checksum=args.checksum,
             expected_checksum=args.expected_checksum,
             max_segments=getattr(args, "max_segments", None),
+            use_extractor=getattr(args, "extractor", None),
+            cookies=getattr(args, "cookies", None),
         )
         return {"url": url, "ok": True, **res.to_json()}
     except UnsupportedSource as e:
@@ -84,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--checksum", choices=["sha256", "md5"], default=None)
         sp.add_argument("--expected-checksum", default=None)
         sp.add_argument("--header", action="append", default=None, help='header kustom "K: V" (opt-in)')
+        sp.add_argument("--extractor", dest="extractor", action="store_const", const=True, default=None,
+                        help="paksa extractor yt-dlp lebih dulu")
+        sp.add_argument("--no-extractor", dest="extractor", action="store_const", const=False,
+                        help="matikan fallback extractor")
+        sp.add_argument("--cookies", default=None, help="path berkas cookies milikmu (opt-in, untuk extractor)")
         sp.add_argument("--json", action="store_true")
 
     # default-style direct (tanpa subcommand) ditangani di main; tapi sediakan juga 'download'
@@ -97,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--connections", type=int, default=4)
     a.add_argument("--retry", type=int, default=3)
     a.add_argument("--max-segments", type=int, default=None)
+    a.add_argument("--extractor", dest="extractor", action="store_const", const=True, default=None)
+    a.add_argument("--no-extractor", dest="extractor", action="store_const", const=False)
+    a.add_argument("--cookies", default=None)
     a.add_argument("--json", action="store_true")
 
     l = sub.add_parser("list", help="tampilkan antrean")
@@ -172,7 +182,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             job = q.add(u, output_dir=args.output, filename=args.name,
                         connections=args.connections, retry=args.retry,
-                        max_segments=args.max_segments)
+                        max_segments=args.max_segments,
+                        use_extractor=args.extractor, cookies=args.cookies)
             added.append(job.to_json())
         _emit({"added": added, "queue_size": len(q.list())}, args.json)
         return 0
@@ -205,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
                     connections=job.connections, retry=job.retry, timeout=args.timeout,
                     headers=headers, checksum=args.checksum,
                     max_segments=getattr(job, "max_segments", None),
+                    use_extractor=getattr(job, "use_extractor", None),
+                    cookies=getattr(job, "cookies", None),
                 )
                 q.update(job.id, status="completed", result_path=res.path, error=None)
                 results.append({"id": job.id, "ok": True, "path": res.path})
