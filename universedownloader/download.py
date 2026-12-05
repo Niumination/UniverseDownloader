@@ -280,6 +280,12 @@ def _download_single(url, part, *, start, total, headers, timeout, retry, progre
                         written += len(chunk)
                         if progress:
                             progress(written, total)
+                # Koneksi putus di tengah: resp.read() bisa mengembalikan b""
+                # seolah EOF bersih. Bila total diketahui dan belum lengkap,
+                # anggap gagal sementara -> retry loop melanjutkan via Range
+                # dari ukuran .part saat ini (resume), bukan selesai palsu.
+                if total is not None and written < total:
+                    raise OSError(f"short read: {written} < {total}")
                 return
             finally:
                 resp.close()

@@ -27,6 +27,21 @@ class TestSource(unittest.TestCase):
         self.assertEqual(detect_kind_from_url("ftp://x/f"), SourceKind.FTP)
         self.assertEqual(detect_kind_from_url("sftp://x/f"), SourceKind.SFTP)
 
+    def test_git_host_vs_raw_file(self):
+        # Regresi uji-coba putaran 2: substring ".git" tidak boleh
+        # menandai raw.githubusercontent.com sebagai repo git.
+        self.assertEqual(
+            detect_kind_from_url("https://raw.githubusercontent.com/python/cpython/main/README.rst"),
+            SourceKind.DIRECT_FILE,
+        )
+        self.assertEqual(
+            classify("https://raw.githubusercontent.com/python/cpython/main/LICENSE.txt",
+                     content_type="text/plain; charset=utf-8"),
+            SourceKind.DIRECT_FILE,
+        )
+        self.assertEqual(detect_kind_from_url("https://github.com/python/cpython"), SourceKind.GIT)
+        self.assertEqual(detect_kind_from_url("https://example.com/repo.git"), SourceKind.GIT)
+
     def test_validate_scheme_rejects_dangerous(self):
         with self.assertRaises(ValueError):
             validate_scheme("javascript:alert(1)")

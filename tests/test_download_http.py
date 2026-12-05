@@ -142,6 +142,46 @@ class TestDownload(unittest.TestCase):
         finally:
             srv.shutdown(); srv.server_close()
 
+    def test_drop_mid_download_retries_and_resumes(self):
+        # Regresi putaran-2: koneksi putus di tengah single-stream harus
+        # terdeteksi sebagai short read, lalu retry+Range melanjutkan,
+        # bukan selesai palsu dengan file terpotong.
+        class Drop(Handler):
+            dropped = False
+
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                if not Drop.dropped and not rng:
+                    Drop.dropped = True
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(PAYLOAD)))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Disposition", f'attachment; filename="{NAME}"')
+                    self.end_headers()
+                    self.wfile.write(PAYLOAD[:300000])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    try:
+                        self.connection.close()
+                    except Exception:
+                        pass
+                    return
+                return Handler.do_GET(self)
+
+        srv, port = make_server(Drop)
+        try:
+            r = download(f"http://127.0.0.1:{port}/{NAME}",
+                         output_dir=os.path.join(self.tmp, "drop"),
+                         connections=1, retry=5, timeout=10, write_metadata=False)
+            with open(r.path, "rb") as fh:
+                self.assertEqual(fh.read(), PAYLOAD)
+            self.assertEqual(r.bytes, len(PAYLOAD))
+            self.assertTrue(r.verified_size)
+            self.assertEqual(r.sha256, hashlib.sha256(PAYLOAD).hexdigest())
+        finally:
+            srv.shutdown(); srv.server_close()
+
     def test_unsupported_web_page(self):
         class Html(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):

@@ -49,7 +49,8 @@ _STREAM_DASH_EXTS = {".mpd"}
 _TORRENT_EXTS = {".torrent"}
 _HTML_EXTS = {".html", ".htm", ".php", ".asp", ".aspx", ".jsp"}
 _FEED_EXTS = {".rss", ".atom"}
-_GIT_HINTS = (".git", "github.com", "gitlab.com", "bitbucket.org")
+# Host repo persis (bukan substring di mana pun dalam URL).
+_GIT_HOSTS = {"github.com", "gitlab.com", "bitbucket.org"}
 
 _HLS_TYPES = {"application/x-mpegurl", "application/vnd.apple.mpegurl"}
 _DASH_TYPES = {"application/dash+xml"}
@@ -95,7 +96,14 @@ def detect_kind_from_url(url: str) -> SourceKind:
         return SourceKind.STREAM_DASH
     if ext in _TORRENT_EXTS:
         return SourceKind.TORRENT
-    if any(h in low for h in _GIT_HINTS):
+    # Repo git: host persis github/gitlab/bitbucket, atau path berakhiran
+    # `.git`. Substring ".git" di mana pun dalam URL TIDAK cukup — itu
+    # keliru menandai `raw.githubusercontent.com` (permulaan ".github...")
+    # dan `githubusercontent` sebagai repo, padahal itu file langsung.
+    _parts = urlsplit(u)
+    _host = (_parts.hostname or "").lower()
+    _path = _parts.path.lower()
+    if _host in _GIT_HOSTS or _path.endswith(".git"):
         return SourceKind.GIT
     if ext in _FEED_EXTS:
         return SourceKind.FEED
