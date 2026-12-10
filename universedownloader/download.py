@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from .naming import filename_from_headers, filename_from_url, safe_join
 from .probe import DEFAULT_UA, ProbeResult, probe
-from .source import NOT_YET_DOWNLOADABLE, SourceKind
+from .source import NOT_YET_DOWNLOADABLE, SourceKind, detect_kind_from_url
 from .extractor import (
     ExtractorError, ExtractorUnavailable, download_extracted, download_gallery,
 )
@@ -29,7 +29,10 @@ from .streams import (
     extract_feed_enclosures, fetch_text, scan_page_candidates,
 )
 
-__all__ = ["DownloadResult", "DownloadError", "UnsupportedSource", "download", "CHUNK"]
+__all__ = [
+    "DownloadResult", "DownloadError", "UnsupportedSource", "DownloadCancelled",
+    "CancelToken", "download", "download_git", "CHUNK",
+]
 
 CHUNK = 64 * 1024
 _RETRYABLE_STATUS = {408, 425, 429, 500, 502, 503, 504}
@@ -42,6 +45,36 @@ class DownloadError(Exception):
 
 class UnsupportedSource(DownloadError):
     """Kind sumber tidak diunduh di M1."""
+
+
+class DownloadCancelled(DownloadError):
+    """Dibatalkan pemanggil (Ctrl+C / tombol Batal).
+
+    ``resumable``: single-stream & SFTP menyimpan `.part` sehingga panggilan
+    berikutnya melanjutkan lewat `Range`; multi-segmen menghapus `.part`
+    yang sudah dialokasikan penuh agar tidak terbaca sebagai "lengkap".
+    """
+
+    def __init__(self, message: str = "unduhan dibatalkan", *, resumable: bool = True):
+        super().__init__(message)
+        self.resumable = resumable
+
+
+class CancelToken:
+    """Sinyal pembatalan thread-safe untuk satu unduhan/job."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def raise_if_cancelled(self) -> None:
+        if self._event.is_set():
+            raise DownloadCancelled("unduhan dibatalkan")
 
 
 @dataclass
@@ -131,6 +164,7 @@ def download(
     use_extractor: bool | None = None,      # None=auto fallback, True=paksa dulu, False=off
     extractor_path: str | None = None,      # path binary yt-dlp eksplisit (uji)
     cookies: str | None = None,             # path berkas cookies milik pemanggil (opt-in)
+    cancel: CancelToken | None = None,      # sinyal batal (Ctrl+C / Pause TUI)
     _depth: int = 0,                        # penjaga rekursi halaman/feed
 ) -> DownloadResult:
     """Unduh satu URL ke output_dir; kembalikan hasil terverifikasi.
@@ -145,6 +179,17 @@ def download(
     user_headers = {"User-Agent": DEFAULT_UA, "Accept": "*/*"}
     if headers:
         user_headers.update(headers)
+
+    # Adapter non-HTTP (M5): git & sftp tidak bisa di-probe via HTTP —
+    # deteksi dari URL dan tangani sebelum probe.
+    url_kind = detect_kind_from_url(url)
+    if url_kind == SourceKind.GIT:
+        return download_git(url, output_dir, filename=filename, timeout=max(timeout, 120),
+                            write_metadata=write_metadata, cancel=cancel)
+    if url_kind == SourceKind.SFTP:
+        return _download_sftp_source(url, output_dir, filename=filename, timeout=timeout,
+                                     progress=progress, write_metadata=write_metadata,
+                                     cancel=cancel)
 
     pr = probe_result or probe(url, headers=headers, timeout=timeout)
     kind = pr.kind
@@ -304,7 +349,7 @@ def download(
         # Multi-segment fresh download.
         segments = min(connections, max(1, total // (256 * 1024)))
         _download_multiseg(pr.url, part, total, segments, user_headers, timeout, retry,
-                           progress=progress, retries_counter=_bump_retry)
+                           progress=progress, retries_counter=_bump_retry, cancel=cancel)
         resumed = False
     else:
         # Single stream (+ resume bila ada `.part` & supports_range).
@@ -313,7 +358,7 @@ def download(
             resumed = True
         _download_single(pr.url, part, start=start, total=total, headers=user_headers,
                          timeout=timeout, retry=retry, progress=progress,
-                         retries_counter=_bump_retry)
+                         retries_counter=_bump_retry, cancel=cancel)
         segments = 1
 
     # Verifikasi ukuran.
@@ -369,7 +414,7 @@ def _write_metadata(result: DownloadResult, *, meta_root: Path) -> str | None:
         return None
 
 
-def _download_single(url, part, *, start, total, headers, timeout, retry, progress, retries_counter) -> None:
+def _download_single(url, part, *, start, total, headers, timeout, retry, progress, retries_counter, cancel=None) -> None:
     h = dict(headers)
     if start:
         h["Range"] = f"bytes={start}-"
@@ -398,6 +443,8 @@ def _download_single(url, part, *, start, total, headers, timeout, retry, progre
                         chunk = resp.read(CHUNK)
                         if not chunk:
                             break
+                        if cancel is not None:
+                            cancel.raise_if_cancelled()
                         out.write(chunk)
                         written += len(chunk)
                         if progress:
@@ -424,7 +471,7 @@ def _download_single(url, part, *, start, total, headers, timeout, retry, progre
             _sleep_backoff(attempt)
 
 
-def _download_multiseg(url, part, total, segments, headers, timeout, retry, progress, retries_counter) -> None:
+def _download_multiseg(url, part, total, segments, headers, timeout, retry, progress, retries_counter, cancel=None) -> None:
     # pre-allocate
     with open(part, "wb") as f:
         f.truncate(total)
@@ -448,6 +495,8 @@ def _download_multiseg(url, part, total, segments, headers, timeout, retry, prog
         try:
             while True:
                 try:
+                    if cancel is not None:
+                        cancel.raise_if_cancelled()
                     resp, conn, _f = _open_with_redirects(url, h, timeout)
                     try:
                         if resp.status not in (206, 200):
@@ -457,6 +506,8 @@ def _download_multiseg(url, part, total, segments, headers, timeout, retry, prog
                         fd = os.open(part, os.O_WRONLY)
                         try:
                             while got < want:
+                                if cancel is not None:
+                                    cancel.raise_if_cancelled()
                                 chunk = resp.read(min(CHUNK, want - got))
                                 if not chunk:
                                     break
@@ -476,6 +527,8 @@ def _download_multiseg(url, part, total, segments, headers, timeout, retry, prog
                         resp.close()
                         conn.close()
                 except (http.client.HTTPException, OSError, socket.timeout, DownloadError) as exc:
+                    if isinstance(exc, DownloadCancelled):
+                        raise
                     attempt += 1
                     retries_counter(attempt)
                     if attempt > retry:
@@ -490,4 +543,88 @@ def _download_multiseg(url, part, total, segments, headers, timeout, retry, prog
     for t in threads:
         t.join()
     if errors:
+        if any(isinstance(e, DownloadCancelled) for e in errors):
+            # `.part` teralokasi penuh (berlubang) tidak boleh dibaca sebagai
+            # unduhan selesai — hapus supaya resume berikutnya mulai bersih.
+            try:
+                part.unlink()
+            except FileNotFoundError:
+                pass
+            raise DownloadCancelled("unduhan multi-segmen dibatalkan", resumable=False)
         raise DownloadError(f"multi-segmen gagal: {errors[0]}")
+
+
+def _git_dir_name(url: str) -> str:
+    name = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+    if name.endswith(".git"):
+        name = name[:-4]
+    return name or "repo"
+
+
+def download_git(url: str, output_dir: str | Path, *, filename: str | None = None,
+                 timeout: float = 300.0, write_metadata: bool = True,
+                 cancel: CancelToken | None = None) -> DownloadResult:
+    """FR-03 `git`: clone repo via binary `git` (delegasi, bukan re-implement).
+
+    Repo yang sudah ada di output dir di-`pull --ff-only`, bukan ditimpa.
+    Sumber privat mengikuti kredensial git milik pengguna di mesin ini
+    (credential helper/SSH agent); aplikasi tidak menyimpan secret.
+    """
+    import subprocess
+
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    name = filename or _git_dir_name(url)
+    dest = safe_join(output_dir, name)
+    if dest.exists() and (dest / ".git").exists():
+        cmd = ["git", "-C", str(dest), "pull", "--ff-only"]
+    else:
+        cmd = ["git", "clone", "--depth", "1", url, str(dest)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise DownloadError(f"git timeout {timeout:.0f}s: {url}") from e
+    except OSError as e:
+        raise DownloadError(f"git tidak bisa dijalankan: {e}") from e
+    if proc.returncode != 0:
+        tail = (proc.stderr or "").strip().replace("\n", " ")[-300:]
+        raise DownloadError(f"git gagal: {tail}")
+    total = 0
+    for p in dest.rglob("*"):
+        if p.is_file() and ".git" not in p.parts:
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    res = DownloadResult(url=url, path=str(dest), bytes=total, kind=SourceKind.GIT,
+                         filename=name, segments=1)
+    if write_metadata:
+        res.metadata_path = _write_metadata(res, meta_root=Path(output_dir))
+    return res
+
+
+def _download_sftp_source(url: str, output_dir: Path, *, filename: str | None,
+                          timeout: float, progress, write_metadata: bool,
+                          cancel: CancelToken | None = None) -> DownloadResult:
+    from .sftp import SftpCancelled, SftpError, SftpUnavailable, download_sftp
+
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    dest_name = filename or filename_from_url(url, "sftp-download")
+    dest = safe_join(output_dir, dest_name)
+    try:
+        sres = download_sftp(url, dest, timeout=timeout, progress=progress, cancel=cancel)
+    except SftpUnavailable as e:
+        raise UnsupportedSource(str(e)) from e
+    except SftpCancelled as e:
+        raise DownloadCancelled(str(e)) from e
+    except (SftpError, OSError) as e:
+        raise DownloadError(str(e)) from e
+    sha, md = _hashes(dest)
+    res = DownloadResult(url=url, path=str(dest), bytes=sres.total_bytes,
+                         kind=SourceKind.SFTP, filename=dest.name,
+                         sha256=sha, md5=md, segments=1, resumed=sres.resumed,
+                         stream_note=sres.note)
+    if write_metadata:
+        res.metadata_path = _write_metadata(res, meta_root=output_dir)
+    return res

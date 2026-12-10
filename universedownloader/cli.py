@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 from pathlib import Path
 
 from . import __version__
-from .download import DownloadError, UnsupportedSource, download
+from .download import (
+    CancelToken, DownloadCancelled, DownloadError, UnsupportedSource, download,
+)
 from .probe import probe
 from .queue import Queue
 from .source import SourceKind, validate_scheme
@@ -39,7 +42,7 @@ def _emit(obj, json_mode: bool) -> None:
         print(obj)
 
 
-def _download_one(url, args, headers) -> dict:
+def _download_one(url, args, headers, cancel: CancelToken | None = None) -> dict:
     try:
         validate_scheme(url)
     except ValueError as e:
@@ -58,12 +61,31 @@ def _download_one(url, args, headers) -> dict:
             max_segments=getattr(args, "max_segments", None),
             use_extractor=getattr(args, "extractor", None),
             cookies=getattr(args, "cookies", None),
+            cancel=cancel,
         )
         return {"url": url, "ok": True, **res.to_json()}
+    except DownloadCancelled as e:
+        return {"url": url, "ok": False, "cancelled": True,
+                "resumable": getattr(e, "resumable", True), "error": str(e)}
     except UnsupportedSource as e:
         return {"url": url, "ok": False, "unsupported": True, "error": str(e)}
     except DownloadError as e:
         return {"url": url, "ok": False, "error": str(e)}
+
+
+def _install_sigint_cancel(cancel: CancelToken):
+    """Ctrl+C pertama = batal rapi (`.part` disimpan); tidak mematikan proses."""
+    def _handler(signum, frame):  # noqa: ARG001
+        if cancel.is_cancelled():
+            raise KeyboardInterrupt
+        cancel.cancel()
+        print("\nmembatalkan… (Ctrl+C lagi untuk paksa keluar)", file=sys.stderr)
+    old = None
+    try:
+        old = signal.signal(signal.SIGINT, _handler)
+    except (ValueError, OSError):
+        return None
+    return old
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -154,9 +176,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "download":
-        results = [_download_one(u, args, headers) for u in args.urls]
+        token = CancelToken()
+        old = _install_sigint_cancel(token)
+        try:
+            results = [_download_one(u, args, headers, token) for u in args.urls]
+        finally:
+            if old is not None:
+                signal.signal(signal.SIGINT, old)
         for r in results:
             _emit(r, args.json)
+        if any(r.get("cancelled") for r in results):
+            return 130
         return 0 if all(r["ok"] for r in results) else 1
 
     if args.command == "probe":
@@ -214,31 +244,45 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         results = []
-        for job in q.list(status="queued"):
-            q.update(job.id, status="downloading", attempts=job.attempts + 1)
-            class _A:  # shim args untuk _download_one
-                output = job.output_dir
-                name = job.filename
-                connections = job.connections
-                retry = job.retry
-                timeout = args.timeout
-                checksum = args.checksum
-                expected_checksum = None
-            try:
-                res = download(
-                    job.url, output_dir=job.output_dir, filename=job.filename,
-                    connections=job.connections, retry=job.retry, timeout=args.timeout,
-                    headers=headers, checksum=args.checksum,
-                    max_segments=getattr(job, "max_segments", None),
-                    use_extractor=getattr(job, "use_extractor", None),
-                    cookies=getattr(job, "cookies", None),
-                )
-                q.update(job.id, status="completed", result_path=res.path, error=None)
-                results.append({"id": job.id, "ok": True, "path": res.path})
-            except Exception as e:
-                q.update(job.id, status="failed", error=str(e))
-                results.append({"id": job.id, "ok": False, "error": str(e)})
+        token = CancelToken()
+        old = _install_sigint_cancel(token)
+        cancelled = False
+        try:
+            for job in q.list(status="queued"):
+                if token.is_cancelled():
+                    q.update(job.id, status="paused", error="dibatalkan sebelum mulai")
+                    results.append({"id": job.id, "ok": False, "cancelled": True})
+                    cancelled = True
+                    continue
+                q.update(job.id, status="downloading", attempts=job.attempts + 1)
+                try:
+                    res = download(
+                        job.url, output_dir=job.output_dir, filename=job.filename,
+                        connections=job.connections, retry=job.retry, timeout=args.timeout,
+                        headers=headers, checksum=args.checksum,
+                        max_segments=getattr(job, "max_segments", None),
+                        use_extractor=getattr(job, "use_extractor", None),
+                        cookies=getattr(job, "cookies", None),
+                        cancel=token,
+                    )
+                    q.update(job.id, status="completed", result_path=res.path, error=None)
+                    results.append({"id": job.id, "ok": True, "path": res.path})
+                except DownloadCancelled as e:
+                    status = "paused" if getattr(e, "resumable", True) else "cancelled"
+                    q.update(job.id, status=status, error=str(e))
+                    results.append({"id": job.id, "ok": False, "cancelled": True,
+                                    "resumable": getattr(e, "resumable", True),
+                                    "error": str(e)})
+                    cancelled = True
+                except Exception as e:
+                    q.update(job.id, status="failed", error=str(e))
+                    results.append({"id": job.id, "ok": False, "error": str(e)})
+        finally:
+            if old is not None:
+                signal.signal(signal.SIGINT, old)
         _emit({"results": results}, args.json)
+        if cancelled:
+            return 130
         return 0 if all(r["ok"] for r in results) else 1
 
     parser.print_help()

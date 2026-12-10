@@ -34,11 +34,19 @@ M4 TUI** (PRD `docs/PRD.md`, riset
   pengembang). Kegagalan situs dilaporkan apa adanya.
 - **M4 (terpasang):** TUI Textual (`universedownloader tui`, extra
   `universedownloader[tui]`) — input URL/output, Probe/Unduh/Antrean,
-  tabel antrean persisten bersama CLI, log progres. Pause di tengah
-  unduhan belum ada (unduhan berjalan di worker thread).
-- **Belum** (milestone berikutnya di PRD): torrent/magnet, SFTP, cloud,
-  git, playlist multi-berkas, **browser
-  extension**, GUI. Sumber itu **dideteksi & dilaporkan**, belum diunduh.
+  tabel antrean persisten bersama CLI, log progres, dan tombol
+  **Batal** yang mengirim `CancelToken` ke engine (berhenti di batas
+  chunk; single-stream menyisakan `.part` untuk resume, multi-segmen
+  membuang `.part` berongga). CLI: Ctrl+C pertama = batal rapi (kode
+  keluar 130), `.part` disimpan.
+- **M5 awal (terpasang):** adapter **git** (`git clone --depth 1` /
+  `pull --ff-only` bila repo sudah ada, byte = isi kerja tanpa `.git`)
+  dan **SFTP** (`sftp://`, paramiko opsional, extra
+  `universedownloader[sftp]`, resume dari `.part`, host key dari
+  `known_hosts`; host baru hanya bila `USD_SFTP_TRUST_NEW=1`).
+- **Belum** (milestone berikutnya di PRD): torrent/magnet, cloud,
+  playlist multi-berkas, **browser extension**, GUI. Sumber itu
+  **dideteksi & dilaporkan**, belum diunduh.
 
 ## Install
 

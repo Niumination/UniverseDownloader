@@ -5,10 +5,13 @@ Jalankan Antrean/Bersihkan, tabel antrean persisten, dan log aktivitas.
 Unduhan berjalan sebagai worker async (`asyncio.to_thread`) sehingga
 antarmuka tidak membeku; progres dilaporkan seperlunya (per persen).
 
-Batas jujur: belum ada pause/resume interaktif di dalam TUI (engine
-download M1 bersifat sinkron di thread worker); tombol pembatalan
-tidak disediakan agar tidak menjanjikan sesuatu yang tak bisa dipenuhi
-thread yang sedang berjalan. TUI berhenti lewat Ctrl+Q.
+Batal/Pause: tombol **Batal** mengirim `CancelToken` ke engine. Unduhan
+single-stream berhenti di antara chunk, `.part` dipertahankan, dan job
+ditandai `paused` — menjalankan antrean lagi melanjutkan lewat `Range`.
+Multi-segmen menghapus `.part` yang sudah dialokasikan penuh lalu menandai
+job `cancelled` (resume bersih, bukan berkas bolong yang terbaca lengkap).
+Engine tetap sinkron di thread worker; pembatalan terjadi di batas chunk,
+bukan preemptif. TUI berhenti lewat Ctrl+Q.
 """
 from __future__ import annotations
 
@@ -21,7 +24,9 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog
 
-from .download import DownloadError, UnsupportedSource, download
+from .download import (
+    CancelToken, DownloadCancelled, DownloadError, UnsupportedSource, download,
+)
 from .probe import probe
 from .queue import Queue
 from .source import validate_scheme
@@ -47,6 +52,7 @@ class UniverseDownloaderApp(App):
         super().__init__()
         self._output_dir = output_dir
         self._initial_urls = list(urls or [])
+        self._cancel_token: CancelToken | None = None
 
     # ------------------------------------------------------------- layout
     def compose(self) -> ComposeResult:
@@ -59,6 +65,7 @@ class UniverseDownloaderApp(App):
             yield Button("Unduh", id="btn-download", variant="primary")
             yield Button("Tambah Antrean", id="btn-add")
             yield Button("Jalankan Antrean", id="btn-run")
+            yield Button("Batal", id="btn-cancel", variant="warning")
             yield Button("Bersihkan", id="btn-clear")
         yield DataTable(id="queue")
         yield RichLog(id="log", highlight=True, markup=True)
@@ -130,6 +137,8 @@ class UniverseDownloaderApp(App):
                 self._log("[yellow]isi URL dulu[/yellow]")
         elif bid == "btn-run":
             self.run_queue_worker()
+        elif bid == "btn-cancel":
+            self._request_cancel()
         elif bid == "btn-clear":
             _queue_for(self._output()).clear()
             self._refresh_table()
@@ -145,40 +154,66 @@ class UniverseDownloaderApp(App):
     async def _run_downloads(self, urls: list[str], job_ids: list[str] | None = None) -> None:
         out = self._output()
         q = _queue_for(out)
-        for idx, url in enumerate(urls):
-            job_id = job_ids[idx] if job_ids else None
-            if job_id:
-                q.update(job_id, status="downloading")
+        token = CancelToken()
+        self._cancel_token = token
+        try:
+            for idx, url in enumerate(urls):
+                job_id = job_ids[idx] if job_ids else None
+                if job_id:
+                    q.update(job_id, status="downloading")
+                    self._refresh_table()
+                if token.is_cancelled():
+                    self._log(f"[yellow]batal[/yellow] sebelum mulai: {url}")
+                    if job_id:
+                        q.update(job_id, status="paused")
+                    continue
+                self._log(f"mulai: {url}")
+                last_pct = {"v": -1}
+
+                def progress(done, total, _last=last_pct, _url=url):
+                    if not total:
+                        return
+                    pct = int(done * 100 / total)
+                    if pct != _last["v"]:
+                        _last["v"] = pct
+                        self.call_from_thread(self._log, f"  {_url} {pct}% ({done}/{total})")
+
+                try:
+                    res = await asyncio.to_thread(
+                        lambda u=url: download(u, output_dir=out, timeout=60,
+                                               progress=progress, cancel=token))
+                    self._log(f"[green]ok[/green] {res.path} ({res.bytes} byte, "
+                              f"sha256 {res.sha256[:12]}…, kind={res.kind.value}, "
+                              f"segments={res.segments}, retries={res.retries})")
+                    if job_id:
+                        q.update(job_id, status="completed", result_path=res.path, error=None)
+                except DownloadCancelled as e:
+                    status = "paused" if getattr(e, "resumable", True) else "cancelled"
+                    note = ("`.part` disimpan — jalankan lagi untuk lanjut"
+                            if status == "paused" else "`.part` dibuang — mulai bersih")
+                    self._log(f"[yellow]batal[/yellow] {url}: {e} ({note})")
+                    if job_id:
+                        q.update(job_id, status=status, error=str(e))
+                except (DownloadError, UnsupportedSource) as e:
+                    self._log(f"[red]gagal[/red] {url}: {e}")
+                    if job_id:
+                        q.update(job_id, status="failed", error=str(e))
+                except Exception as e:  # jaring pengaman UI: tampilkan, jangan sembunyikan
+                    self._log(f"[red]error[/red] {url}: {type(e).__name__}: {e}")
+                    if job_id:
+                        q.update(job_id, status="failed", error=str(e))
                 self._refresh_table()
-            self._log(f"mulai: {url}")
-            last_pct = {"v": -1}
+        finally:
+            if self._cancel_token is token:
+                self._cancel_token = None
 
-            def progress(done, total, _last=last_pct, _url=url):
-                if not total:
-                    return
-                pct = int(done * 100 / total)
-                if pct != _last["v"]:
-                    _last["v"] = pct
-                    self.call_from_thread(self._log, f"  {_url} {pct}% ({done}/{total})")
-
-            try:
-                res = await asyncio.to_thread(
-                    lambda u=url: download(u, output_dir=out, timeout=60,
-                                           progress=progress))
-                self._log(f"[green]ok[/green] {res.path} ({res.bytes} byte, "
-                          f"sha256 {res.sha256[:12]}…, kind={res.kind.value}, "
-                          f"segments={res.segments}, retries={res.retries})")
-                if job_id:
-                    q.update(job_id, status="completed", result_path=res.path, error=None)
-            except (DownloadError, UnsupportedSource) as e:
-                self._log(f"[red]gagal[/red] {url}: {e}")
-                if job_id:
-                    q.update(job_id, status="failed", error=str(e))
-            except Exception as e:  # jaring pengaman UI: tampilkan, jangan sembunyikan
-                self._log(f"[red]error[/red] {url}: {type(e).__name__}: {e}")
-                if job_id:
-                    q.update(job_id, status="failed", error=str(e))
-            self._refresh_table()
+    def _request_cancel(self) -> None:
+        token = self._cancel_token
+        if token is None or token.is_cancelled():
+            self._log("tidak ada unduhan aktif untuk dibatalkan")
+            return
+        token.cancel()
+        self._log("[yellow]permintaan batal dikirim[/yellow] — berhenti di batas chunk")
 
     # Worker didaftarkan lewat decorator di bawah kelas (lihat _register_workers).
     async def probe_worker(self, url: str) -> None:  # digantikan versi @work di bawah

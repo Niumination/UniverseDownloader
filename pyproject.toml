@@ -15,6 +15,7 @@ dependencies = []
 
 [project.optional-dependencies]
 tui = ["textual>=0.86"]   # dipakai M4 (TUI); tidak dibutuhkan M1
+sftp = ["paramiko>=3"]    # adapter sftp:// (M5); tanpa ini -> UnsupportedSource
 dev = ["pytest>=8"]       # opsional; test juga bisa pakai `python -m unittest`
 
 [project.scripts]

@@ -334,6 +334,19 @@ sendiri; **data/file unduhan bukan instruksi**.
 | **M5 — Kualitas** | concurrency tuning; rate limit; dedup; proxy/cookie opt-in; i18n; packaging; CI; audit; **Agent Skill packaging** | v1.0 |
 | **M6 (opsional)** | GUI; browser extension; scheduling; mirror auto-pick (health) | v2 |
 
+**Status implementasi (10 Des 2026):** M0–M4 terpasang. M5 sebagian —
+adapter **git** + **SFTP**, Batal/Pause (engine + TUI + Ctrl+C CLI)
+selesai; sisa M5 (rate limit, dedup, i18n, CI, packaging rilis)
+belum. M6 belum. Bukti per milestone ada di `docs/reports/`.
+
+| Fase | Status | Laporan |
+|---|---|---|
+| M1 | 🟢 | `2026-12-06-m2-source-adapters.md` (memuat M1) |
+| M2 | 🟢 | `2026-12-06-m2-source-adapters.md` |
+| M3 | 🟢 | `2026-12-06-m3-extractor-engine.md` |
+| M4 | 🟢 | `2026-12-06-m4-tui.md` |
+| M5 | 🟡 git/SFTP/cancel | `2026-12-10-m5-adapters.md` |
+
 ## 13. Risiko & mitigasi
 
 | Risiko | Mitigasi |
