@@ -91,6 +91,36 @@
       <pre id="probe-out" class="probe hidden"></pre>
     </section>
 
+    <section class="card" id="discover-card">
+      <div class="card-head">
+        <h2>Terbaru</h2>
+        <span class="hint">10–20 item terakhir per sumber</span>
+      </div>
+      <div class="row">
+        <div class="field grow">
+          <label for="disc-preset">Sumber</label>
+          <select id="disc-preset"></select>
+        </div>
+        <div class="field small">
+          <label for="disc-limit">Jumlah</label>
+          <select id="disc-limit"><option>10</option><option selected>20</option></select>
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <button id="btn-discover" class="accent">Ambil terbaru</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field grow">
+          <label for="disc-url">URL sumber <span class="hint">(opsional — override preset)</span></label>
+          <input id="disc-url" type="text" spellcheck="false"
+            placeholder="tempel URL channel / daftar / feed…">
+        </div>
+      </div>
+      <p class="hint" id="disc-note"></p>
+      <div id="disc-list" class="disc-list"></div>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <h2>Job aktif</h2>

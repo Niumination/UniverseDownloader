@@ -166,6 +166,13 @@ def build_parser() -> argparse.ArgumentParser:
     sr.add_argument("--category", default=None)
     sr.add_argument("--json", action="store_true")
 
+    di = sub.add_parser("discover", help="daftar terbaru dari satu sumber")
+    di.add_argument("url", nargs="?", default="https://archive.org")
+    di.add_argument("--method", choices=["auto", "feed", "archive", "ytdlp"], default="auto")
+    di.add_argument("--query", default=None)
+    di.add_argument("--limit", type=int, default=20)
+    di.add_argument("--json", action="store_true")
+
     return p
 
 
@@ -175,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Dukung `universedownloader URL...` tanpa subcommand 'download'.
     known = {"download", "add", "list", "run", "clear", "probe", "tui", "web",
-             "sources", "--version", "-h", "--help"}
+             "sources", "discover", "--version", "-h", "--help"}
     if argv and argv[0] not in known:
         argv = ["download"] + argv
 
@@ -244,6 +251,25 @@ def main(argv: list[str] | None = None) -> int:
             for s in data["sources"]:
                 print(f"{s.get('status', 'belum'):<9} {s.get('category', ''):<9} "
                       f"{s['id']:<14} {s['label']}")
+        return 0
+
+    if args.command == "discover":
+        from .discover import detect_method, discover
+        method = None if args.method == "auto" else args.method
+        try:
+            items = discover(args.url, limit=args.limit,
+                             method=method or detect_method(args.url),
+                             query=args.query)
+        except (ValueError, RuntimeError, OSError) as e:
+            print(f"gagal: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            _emit({"items": [i.to_json() for i in items]}, True)
+        else:
+            for it in items:
+                dur = f" [{int(it.duration)}s]" if it.duration else ""
+                print(f"{(it.date or ''):<12} {(it.title or '')[:70]}{dur}")
+                print(f"  {it.url}")
         return 0
 
     q = Queue(_queue_path(args.output))

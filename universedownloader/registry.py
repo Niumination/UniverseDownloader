@@ -122,6 +122,32 @@ SOURCES: list[dict] = [
 ]
 
 
+# Preset "terbaru" untuk GUI/CLI: daftar rilisan terakhir per sumber.
+DISCOVER: list[dict] = [
+    {"id": "archive-baru", "label": "Archive.org — film terbaru", "method": "archive",
+     "url": "https://archive.org", "query": "mediatype:(movies)", "category": "arsip"},
+    {"id": "archive-audio", "label": "Archive.org — audio terbaru", "method": "archive",
+     "url": "https://archive.org", "query": "mediatype:(audio)", "category": "arsip"},
+    {"id": "feed-podcast", "label": "Podcast (feed)", "method": "feed",
+     "url": "https://feeds.simplecast.com/54nAGcIl", "category": "feed"},
+    {"id": "youtube-cari", "label": "YouTube — pencarian teratas", "method": "ytdlp",
+     "url": "ytsearch20:berita hari ini", "category": "video",
+     "note": "trending YouTube tidak lagi bisa dienumerasi; gunakan channel/playlist untuk terbaru."},
+    {"id": "youtube-channel", "label": "YouTube — channel (unggahan terbaru)", "method": "ytdlp",
+     "url": "https://www.youtube.com/@YouTube/videos", "category": "video"},
+    {"id": "dewasa-channel", "label": "Dewasa — channel/model", "method": "ytdlp",
+     "url": "", "category": "dewasa",
+     "note": "tempel URL channel/model/halaman situs dewasa yang didukung yt-dlp."},
+    {"id": "drama-channel", "label": "Drama — daftar/serial", "method": "ytdlp",
+     "url": "", "category": "drama",
+     "note": "tempel URL daftar/serial drama; 10-20 episode terbaru ditampilkan."},
+]
+
+
+def list_discover() -> list[dict]:
+    return [dict(d) for d in DISCOVER]
+
+
 def load_custom(path: str | Path | None) -> dict:
     """Baca registry tambahan pengguna (opsional)."""
     if not path:
@@ -191,4 +217,5 @@ def registry_json(custom_path: str | Path | None = None) -> dict:
         "modes": list_modes(custom_path),
         "sources": list_sources(custom_path),
         "categories": list_categories(custom_path),
+        "discover": list_discover(),
     }

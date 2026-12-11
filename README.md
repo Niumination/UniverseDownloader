@@ -111,6 +111,14 @@ Matriks uji live 5 sumber (`scripts/uji_sumber.py`, 12 Des 2026) — **5/5 hijau
 Probe drama China (Tencent) dan satu situs dewasa (XVideos) lolos lewat
 extractor; unduhan penuh dan situs lain belum diverifikasi.
 
+## Terbaru (discover)
+
+Kartu **Terbaru** di GUI (dan `universedownloader discover <url>`) menarik
+10–20 item terakhir dari satu sumber: feed RSS/Atom, Archive.org
+(`addeddate desc`), atau daftar/playlist/channel apa pun lewat yt-dlp
+(YouTube, drama, situs dewasa). Trending YouTube tidak lagi bisa
+dienumerasi; unggahan terbaru channel/playlist bisa.
+
 ## Test
 
 ```bash

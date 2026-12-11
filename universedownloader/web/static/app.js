@@ -56,6 +56,7 @@ async function api(path, opts = {}) {
 
 /* ------------------------------------------------------------ form */
 let registry = null;
+let discoverPresets = [];
 
 function renderRegistry(reg) {
   registry = reg;
@@ -68,6 +69,51 @@ function renderRegistry(reg) {
     `title="${esc(s.note || s.label)}">` +
     `<span class="dot"></span>${esc(s.label)}</span>`
   ).join("");
+  renderDiscover(reg);
+}
+
+function renderDiscover(reg) {
+  discoverPresets = reg.discover || [];
+  $("#disc-preset").innerHTML = discoverPresets.map((p) =>
+    `<option value="${esc(p.id)}">${esc(p.label)}</option>`
+  ).join("");
+  syncDiscoverPreset();
+}
+
+function syncDiscoverPreset() {
+  const p = discoverPresets.find((x) => x.id === $("#disc-preset").value);
+  if (!p) return;
+  $("#disc-url").placeholder = p.url ? `override: ${p.url}` : "tempel URL sumber…";
+  $("#disc-note").textContent = p.note || "";
+}
+
+$("#disc-preset").addEventListener("change", syncDiscoverPreset);
+
+function fmtDur(s) {
+  if (!s) return "";
+  const m = Math.floor(s / 60), ss = Math.round(s % 60);
+  return m ? `${m}m ${ss}s` : `${ss}s`;
+}
+
+function renderDiscoverList(items) {
+  const box = $("#disc-list");
+  if (!items.length) {
+    box.innerHTML = `<p class="empty">tidak ada item terbaru.</p>`;
+    return;
+  }
+  box.innerHTML = items.map((it) => `
+    <div class="disc-item">
+      ${it.thumbnail
+        ? `<img src="${remoteThumb(it.thumbnail)}" loading="lazy" alt="">`
+        : `<span class="disc-nothumb"></span>`}
+      <div class="disc-meta">
+        <div class="disc-title" title="${esc(it.title)}">${esc(it.title)}</div>
+        <div class="note">${[it.date, fmtDur(it.duration), it.source]
+          .filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="note url">${esc(it.url)}</div>
+      </div>
+      <button class="ghost small-btn" data-add-url="${esc(it.url)}">+ antrean</button>
+    </div>`).join("");
 }
 
 function applySourceChip(id) {
@@ -171,6 +217,19 @@ $("#btn-run").addEventListener("click", withBusy($("#btn-run"), async () => {
   await refreshQueue();
 }));
 
+$("#btn-discover").addEventListener("click", withBusy($("#btn-discover"), async () => {
+  const q = new URLSearchParams({
+    preset: $("#disc-preset").value,
+    limit: $("#disc-limit").value,
+  });
+  const url = $("#disc-url").value.trim();
+  if (url) q.set("url", url);
+  addLog(`ambil terbaru: ${$("#disc-preset").value}`);
+  const r = await api(`/api/discover?${q}`);
+  renderDiscoverList(r.items);
+  addLog(`${r.count} item terbaru dimuat`);
+}));
+
 $("#btn-clear-queue").addEventListener("click", withBusy($("#btn-clear-queue"), async () => {
   await api("/api/queue/clear", { method: "POST" });
   addLog("antrean dikosongkan");
@@ -225,27 +284,34 @@ function jobCard(j) {
 }
 
 /* Pratinjau hasil unduhan: gambar langsung, video dengan poster bingkai
-   pertama (ffmpeg di server) + pemutar. Diambil sekali per path. */
+   pertama (ffmpeg di server) + pemutar. Diambil sekali per path; HTML-nya
+   disimpan per job supaya tidak hilang saat daftar job di-render ulang. */
 const previewCache = new Map();
+const previewHtml = new Map();
 
 async function fillJobPreview(j) {
   const slot = document.querySelector(`.job-preview[data-preview="${j.id}"]`);
   if (!slot || slot.dataset.filled) return;
+  if (previewHtml.has(j.id)) {
+    slot.innerHTML = previewHtml.get(j.id);
+    slot.dataset.filled = "1";
+    return;
+  }
   let p = previewCache.get(j.path);
   if (p === undefined) {
     try { p = await api(`/api/preview?path=${encodeURIComponent(j.path)}`); }
     catch { p = null; }
-    previewCache.set(j.path, p);
+    if (p) previewCache.set(j.path, p);   // kegagalan tidak di-cache
   }
   if (!p || p.kind === "other") return;
-  slot.dataset.filled = "1";
-  if (p.kind === "image") {
-    slot.innerHTML = `<a href="${p.url}" target="_blank" rel="noreferrer">` +
-      `<img src="${p.url}" loading="lazy" alt=""></a>`;
-  } else {
-    slot.innerHTML = `<video controls preload="metadata" muted playsinline ` +
+  const html = p.kind === "image"
+    ? `<a href="${p.url}" target="_blank" rel="noreferrer">` +
+      `<img src="${p.url}" loading="lazy" alt=""></a>`
+    : `<video controls preload="metadata" muted playsinline ` +
       `${p.thumb ? `poster="${p.thumb}" ` : ""}src="${p.url}"></video>`;
-  }
+  previewHtml.set(j.id, html);
+  slot.innerHTML = html;
+  slot.dataset.filled = "1";
 }
 
 async function refreshJobs() {
@@ -277,9 +343,15 @@ document.addEventListener("click", async (ev) => {
   const chip = ev.target.closest && ev.target.closest(".chip");
   const cancelId = ev.target.getAttribute && ev.target.getAttribute("data-cancel");
   const removeId = ev.target.getAttribute && ev.target.getAttribute("data-remove");
+  const addUrl = ev.target.getAttribute && ev.target.getAttribute("data-add-url");
   try {
     if (chip) {
       applySourceChip(chip.getAttribute("data-src"));
+    } else if (addUrl) {
+      await api("/api/queue", { method: "POST", body: JSON.stringify({
+        urls: [addUrl], mode: $("#mode").value || null }) });
+      addLog(`masuk antrean: ${addUrl}`);
+      await refreshQueue();
     } else if (cancelId) {
       await api(`/api/jobs/${cancelId}/cancel`, { method: "POST" });
       addLog(`batal diminta untuk ${cancelId}`);

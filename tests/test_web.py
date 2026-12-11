@@ -31,9 +31,28 @@ def test_index_served(client):
 
 def test_sources_endpoint(client):
     d = client.get("/api/sources").json()
-    assert set(d) == {"modes", "sources", "categories"}
+    assert set(d) == {"modes", "sources", "categories", "discover"}
     assert any(m["id"] == "dewasa" for m in d["modes"])
     assert any(s["category"] == "arsip" for s in d["sources"])
+    assert any(p["method"] == "archive" for p in d["discover"])
+
+
+def test_discover_unknown_preset(client):
+    assert client.get("/api/discover", params={"preset": "tidak-ada"}).status_code == 404
+
+
+def test_discover_preset(client, monkeypatch):
+    from universedownloader.web import server as web_server
+    from universedownloader.discover import DiscoverItem
+    monkeypatch.setattr(
+        web_server, "discover_latest",
+        lambda url, limit=20, method=None, query=None: [
+            DiscoverItem(title="Item Uji", url="https://contoh/1", source="uji")])
+    r = client.get("/api/discover", params={"preset": "archive-baru", "limit": 10})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["count"] == 1
+    assert d["items"][0]["title"] == "Item Uji"
 
 
 def test_queue_add_list_delete_clear(client):

@@ -28,9 +28,10 @@ def test_sources_by_category():
 
 def test_registry_json_shape():
     reg = registry_json()
-    assert set(reg) == {"modes", "sources", "categories"}
+    assert set(reg) == {"modes", "sources", "categories", "discover"}
     assert any(m["id"] == "auto" for m in reg["modes"])
     assert any(c["id"] == "arsip" for c in reg["categories"])
+    assert any(p["method"] == "ytdlp" for p in reg["discover"])
 
 
 def test_custom_registry_extends(tmp_path):

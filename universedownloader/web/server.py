@@ -42,9 +42,10 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..download import CancelToken, DownloadCancelled, DownloadError, UnsupportedSource, download
+from ..discover import discover as discover_latest
 from ..probe import probe
 from ..queue import Queue
-from ..registry import mode_options, registry_json
+from ..registry import list_discover, mode_options, registry_json
 from ..source import SourceKind, detect_kind_from_url
 from ..torrent import find_torrent_engine
 
@@ -331,6 +332,24 @@ def create_app(output_dir: str | Path = "./downloads") -> FastAPI:
     @app.get("/api/sources")
     def sources() -> dict:
         return registry_json(state.output_dir / ".universedownloader" / "sources.json")
+
+    @app.get("/api/discover")
+    def discover(preset: str = "archive-baru", url: str | None = None,
+                 query: str | None = None, limit: int = 20) -> dict:
+        presets = {p["id"]: p for p in list_discover()}
+        p = presets.get(preset)
+        if p is None:
+            raise HTTPException(404, f"preset tidak ada: {preset}")
+        target = (url or p.get("url") or "").strip()
+        if not target and p["method"] != "archive":
+            raise HTTPException(400, "URL sumber kosong untuk preset ini")
+        try:
+            items = discover_latest(target or "https://archive.org", limit=limit,
+                                    method=p["method"], query=query or p.get("query"))
+        except (ValueError, RuntimeError, OSError) as e:
+            raise HTTPException(502, str(e)) from e
+        return {"preset": preset, "items": [i.to_json() for i in items],
+                "count": len(items)}
 
     @app.post("/api/probe")
     def probe_url(req: ProbeRequest) -> dict:
