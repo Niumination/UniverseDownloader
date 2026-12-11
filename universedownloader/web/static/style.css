@@ -184,6 +184,33 @@ button.small-btn { padding: 5px 10px; font-size: 12px; }
 
 .hidden { display: none; }
 
+.preview { margin-top: 14px; }
+.preview img {
+  max-width: 320px;
+  max-height: 200px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  display: block;
+}
+.preview-meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+
+.job-preview { margin-top: 10px; }
+.job-preview img {
+  max-width: 260px;
+  max-height: 160px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  display: block;
+}
+.job-preview video {
+  max-width: 360px;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  display: block;
+  background: #000;
+}
+
 .jobs { display: grid; gap: 10px; }
 
 .job {

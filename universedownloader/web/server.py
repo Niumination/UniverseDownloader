@@ -21,14 +21,22 @@ bukan layanan jaringan.
 """
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import mimetypes
+import shutil
+import socket
+import subprocess
 import threading
 import time
+import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -44,6 +52,101 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # Kind yang tidak bisa di-probe lewat HTTP.
 _NON_HTTP = {SourceKind.MAGNET, SourceKind.SFTP, SourceKind.GIT}
+
+# Preview media.
+MAX_THUMB_BYTES = 15 * 1024 * 1024
+_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp"}
+_VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".ts", ".flv"}
+
+
+def _host_is_public(host: str) -> bool:
+    """Tolak host lokal/privat agar proksi thumbnail tidak bisa dipakai
+    menjelajah jaringan mesin sendiri."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return False
+    for info in infos:
+        addr = ipaddress.ip_address(info[4][0])
+        if not addr.is_global:
+            return False
+    return True
+
+
+def _fetch_thumb(url: str, cache_dir: Path) -> tuple[bytes, str]:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise HTTPException(400, "URL thumbnail harus http(s)")
+    if not _host_is_public(parts.hostname):
+        raise HTTPException(400, "host thumbnail tidak publik")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(url.encode()).hexdigest()
+    for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".svg"):
+        cached = cache_dir / (key + ext)
+        if cached.exists():
+            ct = mimetypes.guess_type(cached.name)[0] or "image/jpeg"
+            return cached.read_bytes(), ct
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0 (UniverseDownloader preview)"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            ct = resp.headers.get_content_type()
+            if not ct.startswith("image/"):
+                raise HTTPException(415, f"bukan gambar: {ct}")
+            data = resp.read(MAX_THUMB_BYTES + 1)
+    except HTTPException:
+        raise
+    except OSError as e:
+        raise HTTPException(502, f"gagal mengambil thumbnail: {e}") from e
+    if len(data) > MAX_THUMB_BYTES:
+        raise HTTPException(413, "thumbnail terlalu besar")
+    ext = mimetypes.guess_extension(ct) or ".jpg"
+    (cache_dir / (key + ext)).write_bytes(data)
+    return data, ct
+
+
+def _resolve_under(root: Path, raw: str) -> Path:
+    p = Path(raw).expanduser().resolve()
+    if not p.is_relative_to(root.resolve()):
+        raise HTTPException(403, "path di luar folder output")
+    return p
+
+
+def _video_duration(src: Path) -> float | None:
+    ff = shutil.which("ffprobe")
+    if not ff:
+        return None
+    try:
+        r = subprocess.run(
+            [ff, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", str(src)],
+            capture_output=True, text=True, timeout=15)
+        return float(r.stdout.strip())
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _video_thumb(src: Path, cache_dir: Path) -> str | None:
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return None
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    st = src.stat()
+    key = hashlib.sha1(f"{src}:{st.st_mtime}:{st.st_size}".encode()).hexdigest()
+    out = cache_dir / (key + ".jpg")
+    if not out.exists():
+        dur = _video_duration(src)
+        ss = max(0.0, min(1.0, (dur or 3.0) / 3.0))
+        try:
+            subprocess.run(
+                [ff, "-y", "-ss", f"{ss:.2f}", "-i", str(src), "-frames:v", "1",
+                 "-vf", "scale='min(480,iw)':-2", str(out)],
+                capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if not out.exists():
+            return None
+    return f"/api/media?path={quote(str(out))}"
 
 
 # ------------------------------------------------------------------ model
@@ -241,13 +344,56 @@ def create_app(output_dir: str | Path = "./downloads") -> FastAPI:
             raise HTTPException(400, str(e)) from e
         except OSError as e:
             raise HTTPException(502, f"probe gagal: {e}") from e
-        return {
+        data = {
             "url": pr.url, "original_url": pr.original_url, "kind": pr.kind.value,
             "status": pr.status, "content_type": pr.content_type,
             "content_length": pr.content_length, "accept_ranges": pr.accept_ranges,
             "supports_range": pr.supports_range, "filename": pr.filename,
             "etag": pr.etag, "last_modified": pr.last_modified,
+            "extract": None,
         }
+        # Metadata extractor (judul/thumbnail/durasi) untuk pratinjau di GUI.
+        # Best-effort: kegagalan tidak menggagalkan probe HTTP.
+        try:
+            from ..extractor import probe_extracted
+            info = probe_extracted(pr.url, timeout=20)
+            data["extract"] = {
+                "title": info.get("title"),
+                "thumbnail": info.get("thumbnail"),
+                "duration": info.get("duration"),
+                "ext": info.get("ext"),
+                "extractor": info.get("extractor"),
+            }
+        except Exception:  # noqa: BLE001 - pratinjau opsional
+            pass
+        return data
+
+    @app.get("/api/thumb")
+    def thumb(u: str) -> Response:
+        data, ct = _fetch_thumb(u, state.output_dir / ".universedownloader" / "thumbs")
+        return Response(content=data, media_type=ct,
+                        headers={"Cache-Control": "max-age=86400"})
+
+    @app.get("/api/media")
+    def media(path: str) -> FileResponse:
+        p = _resolve_under(state.output_dir, path)
+        if not p.is_file():
+            raise HTTPException(404, "berkas tidak ada")
+        return FileResponse(p)
+
+    @app.get("/api/preview")
+    def preview(path: str) -> dict:
+        p = _resolve_under(state.output_dir, path)
+        if not p.is_file():
+            raise HTTPException(404, "berkas tidak ada")
+        url = f"/api/media?path={quote(str(p))}"
+        ext = p.suffix.lower()
+        if ext in _IMAGE_EXT:
+            return {"kind": "image", "url": url, "thumb": url}
+        if ext in _VIDEO_EXT:
+            thumb = _video_thumb(p, state.output_dir / ".universedownloader" / "thumbs")
+            return {"kind": "video", "url": url, "thumb": thumb}
+        return {"kind": "other", "url": url, "thumb": None}
 
     @app.get("/api/queue")
     def queue_list() -> dict:

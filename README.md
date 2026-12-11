@@ -50,7 +50,9 @@ M4 TUI + M5 awal** (PRD `docs/PRD.md`, riset
   (metadata dibaca sendiri; unduhan lewat engine `aria2c`/
   `transmission-cli`/`webtorrent` bila terpasang), dan **GUI web lokal**
   (FastAPI + PWA statis, `universedownloader web`, extra
-  `universedownloader[web]`) — stack yang sama dengan `anichin-dl`.
+  `universedownloader[web]`) — stack yang sama dengan `anichin-dl`;
+  pratinjau media di GUI (thumbnail lewat proksi, poster video dari
+  bingkai pertama via ffmpeg, pemutar inline untuk hasil unduhan).
 - **Belum** (milestone berikutnya di PRD): shell native Tauri, playlist
   multi-berkas, **browser extension**, scheduling. Sumber yang
   **dideteksi & dilaporkan**, belum diunduh.

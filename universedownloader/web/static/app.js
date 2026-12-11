@@ -107,6 +107,36 @@ function withBusy(btn, fn) {
 
 /* ------------------------------------------------------------ actions */
 const probeOut = $("#probe-out");
+const probePreview = $("#probe-preview");
+
+function remoteThumb(url) {
+  return `/api/thumb?u=${encodeURIComponent(url)}`;
+}
+
+function renderProbePreview(r) {
+  const ex = r.extract || {};
+  const parts = [];
+  if (ex.thumbnail) {
+    parts.push(`<a href="${remoteThumb(ex.thumbnail)}" target="_blank" rel="noreferrer">` +
+      `<img src="${remoteThumb(ex.thumbnail)}" loading="lazy" alt=""></a>`);
+  } else if (r.kind === "direct-file" &&
+             /\.(png|jpe?g|gif|webp|avif)$/i.test(r.filename || r.url || "")) {
+    parts.push(`<a href="${remoteThumb(r.url)}" target="_blank" rel="noreferrer">` +
+      `<img src="${remoteThumb(r.url)}" loading="lazy" alt=""></a>`);
+  }
+  const meta = [];
+  if (ex.title) meta.push(`<strong>${esc(ex.title)}</strong>`);
+  if (ex.duration) meta.push(`${Math.round(ex.duration)} dtk`);
+  if (ex.extractor) meta.push(esc(ex.extractor));
+  if (meta.length) parts.push(`<div class="preview-meta">${meta.join(" · ")}</div>`);
+  if (!parts.length) {
+    probePreview.classList.add("hidden");
+    probePreview.innerHTML = "";
+    return;
+  }
+  probePreview.innerHTML = parts.join("");
+  probePreview.classList.remove("hidden");
+}
 
 $("#btn-probe").addEventListener("click", withBusy($("#btn-probe"), async () => {
   const url = $("#urls").value.split("\n").map((s) => s.trim()).filter(Boolean)[0];
@@ -115,8 +145,10 @@ $("#btn-probe").addEventListener("click", withBusy($("#btn-probe"), async () => 
   const r = await api("/api/probe", { method: "POST", body: JSON.stringify({ url }) });
   probeOut.classList.remove("hidden");
   probeOut.textContent = Object.entries(r)
+    .filter(([k]) => k !== "extract")
     .map(([k, v]) => `${k.padEnd(15)} ${v === null ? "—" : v}`)
     .join("\n");
+  renderProbePreview(r);
 }));
 
 $("#btn-add").addEventListener("click", withBusy($("#btn-add"), async () => {
@@ -178,7 +210,7 @@ function jobCard(j) {
   if (j.error) meta.push(`<span class="err">${esc(j.error)}</span>`);
   const canCancel = j.status === "downloading" || j.status === "queued";
   return `
-    <div class="job ${cls}">
+    <div class="job ${cls}" data-job="${esc(j.id)}">
       <div class="job-top">
         <span class="job-url" title="${esc(j.url)}">${esc(j.url)}</span>
         <span class="status ${esc(j.status)}">${esc(j.status)}</span>
@@ -188,7 +220,32 @@ function jobCard(j) {
         ${meta.map((m) => `<span>${m}</span>`).join("")}
         ${canCancel ? `<button class="ghost small-btn" data-cancel="${esc(j.id)}">Batal</button>` : ""}
       </div>
+      <div class="job-preview" data-preview="${esc(j.id)}"></div>
     </div>`;
+}
+
+/* Pratinjau hasil unduhan: gambar langsung, video dengan poster bingkai
+   pertama (ffmpeg di server) + pemutar. Diambil sekali per path. */
+const previewCache = new Map();
+
+async function fillJobPreview(j) {
+  const slot = document.querySelector(`.job-preview[data-preview="${j.id}"]`);
+  if (!slot || slot.dataset.filled) return;
+  let p = previewCache.get(j.path);
+  if (p === undefined) {
+    try { p = await api(`/api/preview?path=${encodeURIComponent(j.path)}`); }
+    catch { p = null; }
+    previewCache.set(j.path, p);
+  }
+  if (!p || p.kind === "other") return;
+  slot.dataset.filled = "1";
+  if (p.kind === "image") {
+    slot.innerHTML = `<a href="${p.url}" target="_blank" rel="noreferrer">` +
+      `<img src="${p.url}" loading="lazy" alt=""></a>`;
+  } else {
+    slot.innerHTML = `<video controls preload="metadata" muted playsinline ` +
+      `${p.thumb ? `poster="${p.thumb}" ` : ""}src="${p.url}"></video>`;
+  }
 }
 
 async function refreshJobs() {
@@ -196,6 +253,8 @@ async function refreshJobs() {
   const box = $("#jobs");
   box.innerHTML = jobs.map(jobCard).join("");
   $("#jobs-empty").classList.toggle("hidden", jobs.length > 0);
+  jobs.filter((j) => j.status === "completed" && j.path)
+      .forEach((j) => { fillJobPreview(j).catch(() => {}); });
 }
 
 async function refreshQueue() {
