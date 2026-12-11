@@ -150,11 +150,21 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("urls", nargs="*")
     t.add_argument("-o", "--output", default="./downloads")
 
+    w = sub.add_parser("web", help="buka GUI web lokal (butuh extra web)")
+    w.add_argument("-o", "--output", default="./downloads")
+    w.add_argument("--host", default="127.0.0.1", help="alamat bind (default lokal)")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--open", action="store_true", help="buka browser otomatis")
+
     pr = sub.add_parser("probe", help="probe sumber tanpa mengunduh")
     pr.add_argument("urls", nargs="+")
     pr.add_argument("--header", action="append", default=None)
     pr.add_argument("--timeout", type=float, default=20.0)
     pr.add_argument("--json", action="store_true")
+
+    sr = sub.add_parser("sources", help="daftar sumber & mode yang dipetakan")
+    sr.add_argument("--category", default=None)
+    sr.add_argument("--json", action="store_true")
 
     return p
 
@@ -164,7 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
 
     # Dukung `universedownloader URL...` tanpa subcommand 'download'.
-    known = {"download", "add", "list", "run", "clear", "probe", "tui", "--version", "-h", "--help"}
+    known = {"download", "add", "list", "run", "clear", "probe", "tui", "web",
+             "sources", "--version", "-h", "--help"}
     if argv and argv[0] not in known:
         argv = ["download"] + argv
 
@@ -212,6 +223,27 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 2
         UniverseDownloaderApp(output_dir=args.output, urls=args.urls).run()
+        return 0
+
+    if args.command == "web":
+        try:
+            from .web.server import serve
+        except ImportError as e:
+            print(f"GUI web butuh FastAPI/uvicorn ({e}). Pasang dengan: "
+                  "pip install 'universedownloader[web]'", file=sys.stderr)
+            return 2
+        return serve(output_dir=args.output, host=args.host, port=args.port,
+                     open_browser=args.open)
+
+    if args.command == "sources":
+        from .registry import list_modes, list_sources
+        data = {"modes": list_modes(), "sources": list_sources(category=args.category)}
+        if args.json:
+            _emit(data, True)
+        else:
+            for s in data["sources"]:
+                print(f"{s.get('status', 'belum'):<9} {s.get('category', ''):<9} "
+                      f"{s['id']:<14} {s['label']}")
         return 0
 
     q = Queue(_queue_path(args.output))

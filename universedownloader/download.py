@@ -24,6 +24,8 @@ from .source import NOT_YET_DOWNLOADABLE, SourceKind, detect_kind_from_url
 from .extractor import (
     ExtractorError, ExtractorUnavailable, download_extracted, download_gallery,
 )
+from .cloud import download_cloud
+from .torrent import download_torrent
 from .streams import (
     DrmUnsupported, download_dash, download_ftp, download_hls,
     extract_feed_enclosures, fetch_text, scan_page_candidates,
@@ -190,9 +192,24 @@ def download(
         return _download_sftp_source(url, output_dir, filename=filename, timeout=timeout,
                                      progress=progress, write_metadata=write_metadata,
                                      cancel=cancel)
+    if url_kind == SourceKind.CLOUD:
+        return download_cloud(url, output_dir, filename=filename, timeout=timeout,
+                              headers=headers, cookies=cookies,
+                              extractor_path=extractor_path,
+                              progress=progress, write_metadata=write_metadata,
+                              cancel=cancel)
+    if url_kind == SourceKind.MAGNET:
+        return download_torrent(url, output_dir, filename=filename,
+                                timeout=max(timeout, 600), headers=headers,
+                                cancel=cancel, write_metadata=write_metadata)
 
     pr = probe_result or probe(url, headers=headers, timeout=timeout)
     kind = pr.kind
+
+    if kind == SourceKind.TORRENT:
+        return download_torrent(pr.url, output_dir, filename=filename,
+                                timeout=max(timeout, 600), headers=headers,
+                                cancel=cancel, write_metadata=write_metadata)
 
     def _stream_result(sres) -> DownloadResult:
         sha, md = _hashes(sres.path)

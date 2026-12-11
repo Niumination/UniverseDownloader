@@ -16,14 +16,18 @@ dependencies = []
 [project.optional-dependencies]
 tui = ["textual>=0.86"]   # dipakai M4 (TUI); tidak dibutuhkan M1
 sftp = ["paramiko>=3"]    # adapter sftp:// (M5); tanpa ini -> UnsupportedSource
-dev = ["pytest>=8"]       # opsional; test juga bisa pakai `python -m unittest`
+web = ["fastapi>=0.110", "uvicorn>=0.29"]   # GUI web lokal (universedownloader web)
+dev = ["pytest>=8", "httpx>=0.27"]           # httpx: TestClient FastAPI
 
 [project.scripts]
 universedownloader = "universedownloader.cli:main"
 uvd = "universedownloader.cli:main"
 
 [tool.setuptools]
-packages = ["universedownloader"]
+packages = ["universedownloader", "universedownloader.web"]
+
+[tool.setuptools.package-data]
+universedownloader = ["web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

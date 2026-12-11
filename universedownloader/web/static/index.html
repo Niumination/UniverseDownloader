@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniverseDownloader</title>
+  <meta name="theme-color" content="#0b1020">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">↓</span>
+      <div>
+        <h1>UniverseDownloader</h1>
+        <p class="sub">satu pintu unduh apa pun · <span id="version">…</span></p>
+      </div>
+    </div>
+    <div class="badges">
+      <span class="badge" id="engine-badge">torrent engine: …</span>
+      <span class="badge" id="out-badge">output: …</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="form-card">
+      <h2>Unduh</h2>
+      <label for="urls">URL sumber <span class="hint">(satu per baris)</span></label>
+      <textarea id="urls" rows="3" spellcheck="false"
+        placeholder="https://example.com/file.bin&#10;https://youtube.com/watch?v=…&#10;magnet:?xt=urn:btih:…"></textarea>
+
+      <div class="row">
+        <div class="field small">
+          <label for="mode">Mode</label>
+          <select id="mode"></select>
+        </div>
+        <div class="field grow">
+          <label>Kategori sumber <span class="hint">(klik untuk pakai contoh)</span></label>
+          <div id="chips" class="chips"></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field grow">
+          <label for="output">Folder output</label>
+          <input id="output" type="text" placeholder="./downloads">
+        </div>
+        <div class="field small">
+          <label for="connections">Koneksi</label>
+          <input id="connections" type="number" min="1" max="32" value="4">
+        </div>
+        <div class="field small">
+          <label for="retry">Retry</label>
+          <input id="retry" type="number" min="0" max="20" value="3">
+        </div>
+      </div>
+
+      <details>
+        <summary>Opsi lanjutan</summary>
+        <div class="row">
+          <div class="field small">
+            <label for="max-segments">Max segmen</label>
+            <input id="max-segments" type="number" min="1" placeholder="semua">
+          </div>
+          <div class="field">
+            <label for="extractor">Extractor</label>
+            <select id="extractor">
+              <option value="">auto</option>
+              <option value="1">paksa yt-dlp</option>
+              <option value="0">matikan</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label for="cookies">Cookies (path, opt-in)</label>
+            <input id="cookies" type="text" placeholder="opsional">
+          </div>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button id="btn-probe" class="ghost">Probe</button>
+        <button id="btn-add" class="primary">Tambah ke antrean</button>
+        <button id="btn-download">Unduh sekarang</button>
+        <span class="spacer"></span>
+        <button id="btn-run" class="accent">Jalankan antrean</button>
+        <button id="btn-clear-queue" class="ghost danger">Kosongkan antrean</button>
+      </div>
+      <pre id="probe-out" class="probe hidden"></pre>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Job aktif</h2>
+        <button id="btn-clear-jobs" class="ghost small-btn">bersihkan selesai</button>
+      </div>
+      <div id="jobs" class="jobs"></div>
+      <p class="empty" id="jobs-empty">belum ada job.</p>
+    </section>
+
+    <section class="card">
+      <h2>Antrean</h2>
+      <div class="table-wrap">
+        <table id="queue">
+          <thead>
+            <tr><th>status</th><th>URL</th><th>Output</th><th>Hasil / error</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="empty" id="queue-empty">antrean kosong.</p>
+    </section>
+
+    <section class="card">
+      <h2>Log</h2>
+      <pre id="log" class="log"></pre>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "UniverseDownloader",
+  "short_name": "UVD",
+  "description": "Satu pintu unduh apa pun — GUI web lokal.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

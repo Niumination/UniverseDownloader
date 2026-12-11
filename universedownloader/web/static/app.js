@@ -1,0 +1,270 @@
+/* UniverseDownloader web GUI — vanilla JS, tanpa build step. */
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* ------------------------------------------------------------ util */
+function fmtBytes(n) {
+  if (n === null || n === undefined) return "?";
+  if (n < 1024) return `${n} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let v = n, i = -1;
+  do { v /= 1024; i++; } while (v >= 1024 && i < units.length - 1);
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+function fmtSpeed(bps) {
+  if (!bps || bps <= 0) return "";
+  return `${fmtBytes(bps)}/s`;
+}
+
+function fmtTime(ts) {
+  if (!ts) return "";
+  return new Date(ts * 1000).toLocaleTimeString();
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+const logEl = $("#log");
+const logLines = [];
+function addLog(msg, level = "info") {
+  logLines.push(`${new Date().toLocaleTimeString()}  ${level.toUpperCase().padEnd(5)} ${msg}`);
+  while (logLines.length > 300) logLines.shift();
+  logEl.textContent = logLines.join("\n");
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+/* ------------------------------------------------------------ api */
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  let body = null;
+  try { body = await res.json(); } catch { /* kosong */ }
+  if (!res.ok) {
+    const detail = body && body.detail ? body.detail : `HTTP ${res.status}`;
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return body;
+}
+
+/* ------------------------------------------------------------ form */
+let registry = null;
+
+function renderRegistry(reg) {
+  registry = reg;
+  const sel = $("#mode");
+  sel.innerHTML = reg.modes.map((m) =>
+    `<option value="${esc(m.id)}" title="${esc(m.note || "")}">${esc(m.label)}</option>`
+  ).join("");
+  $("#chips").innerHTML = reg.sources.map((s) =>
+    `<span class="chip ${esc(s.status || "belum")}" data-src="${esc(s.id)}" ` +
+    `title="${esc(s.note || s.label)}">` +
+    `<span class="dot"></span>${esc(s.label)}</span>`
+  ).join("");
+}
+
+function applySourceChip(id) {
+  const src = registry && registry.sources.find((s) => s.id === id);
+  if (!src) return;
+  if (src.mode) $("#mode").value = src.mode;
+  const urls = $("#urls");
+  if (src.example && !urls.value.trim()) urls.value = src.example;
+  addLog(`sumber dipilih: ${src.label}${src.example ? " (contoh URL diisi)" : ""}`);
+}
+
+function readForm() {
+  const urls = $("#urls").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (!urls.length) throw new Error("URL masih kosong");
+  const maxSeg = $("#max-segments").value.trim();
+  const ext = $("#extractor").value;
+  return {
+    urls,
+    output: $("#output").value.trim() || null,
+    connections: Number($("#connections").value) || 4,
+    retry: Number($("#retry").value) || 3,
+    max_segments: maxSeg ? Number(maxSeg) : null,
+    extractor: ext === "" ? null : ext === "1",
+    mode: $("#mode").value || null,
+    cookies: $("#cookies").value.trim() || null,
+  };
+}
+
+function withBusy(btn, fn) {
+  return async (...args) => {
+    btn.disabled = true;
+    try { await fn(...args); }
+    catch (e) { addLog(e.message, "error"); }
+    finally { btn.disabled = false; }
+  };
+}
+
+/* ------------------------------------------------------------ actions */
+const probeOut = $("#probe-out");
+
+$("#btn-probe").addEventListener("click", withBusy($("#btn-probe"), async () => {
+  const url = $("#urls").value.split("\n").map((s) => s.trim()).filter(Boolean)[0];
+  if (!url) throw new Error("URL masih kosong");
+  addLog(`probe ${url}`);
+  const r = await api("/api/probe", { method: "POST", body: JSON.stringify({ url }) });
+  probeOut.classList.remove("hidden");
+  probeOut.textContent = Object.entries(r)
+    .map(([k, v]) => `${k.padEnd(15)} ${v === null ? "—" : v}`)
+    .join("\n");
+}));
+
+$("#btn-add").addEventListener("click", withBusy($("#btn-add"), async () => {
+  const req = readForm();
+  const r = await api("/api/queue", { method: "POST", body: JSON.stringify(req) });
+  addLog(`${r.added.length} URL masuk antrean`);
+  await refreshQueue();
+}));
+
+$("#btn-download").addEventListener("click", withBusy($("#btn-download"), async () => {
+  const req = readForm();
+  const r = await api("/api/download", { method: "POST", body: JSON.stringify(req) });
+  addLog(`${r.jobs.length} unduhan dimulai sekarang`);
+  await refreshJobs();
+}));
+
+$("#btn-run").addEventListener("click", withBusy($("#btn-run"), async () => {
+  const r = await api("/api/queue/run", { method: "POST" });
+  addLog(r.started ? `runner antrean jalan (${r.pending} job)` : "antrean kosong");
+  await refreshQueue();
+}));
+
+$("#btn-clear-queue").addEventListener("click", withBusy($("#btn-clear-queue"), async () => {
+  await api("/api/queue/clear", { method: "POST" });
+  addLog("antrean dikosongkan");
+  await refreshQueue();
+}));
+
+$("#btn-clear-jobs").addEventListener("click", withBusy($("#btn-clear-jobs"), async () => {
+  const r = await api("/api/jobs/clear", { method: "POST" });
+  addLog(`${r.cleared} riwayat job dibersihkan`);
+  await refreshJobs();
+}));
+
+/* ------------------------------------------------------------ render */
+let lastHealth = null;
+
+function renderHealth(h) {
+  lastHealth = h;
+  $("#version").textContent = `v${h.version}`;
+  $("#engine-badge").textContent = `torrent engine: ${h.torrent_engine || "tidak ada"}`;
+  $("#out-badge").textContent = `output: ${h.output_dir}`;
+  if (!$("#output").value) $("#output").value = h.output_dir;
+  if (!$("#output").placeholder || $("#output").placeholder === "./downloads") {
+    $("#output").placeholder = h.output_dir;
+  }
+}
+
+function jobCard(j) {
+  const total = j.total || 0;
+  const pct = total > 0 ? Math.min(100, (j.downloaded / total) * 100) : (j.status === "completed" ? 100 : 0);
+  const cls = j.status === "completed" ? "done" : j.status === "failed" ? "fail" : "";
+  const meta = [];
+  meta.push(`${fmtBytes(j.downloaded)}${j.total ? ` / ${fmtBytes(j.total)}` : ""}`);
+  const sp = fmtSpeed(j.speed);
+  if (sp) meta.push(sp);
+  if (j.kind) meta.push(j.kind);
+  if (j.path) meta.push(esc(j.path));
+  if (j.error) meta.push(`<span class="err">${esc(j.error)}</span>`);
+  const canCancel = j.status === "downloading" || j.status === "queued";
+  return `
+    <div class="job ${cls}">
+      <div class="job-top">
+        <span class="job-url" title="${esc(j.url)}">${esc(j.url)}</span>
+        <span class="status ${esc(j.status)}">${esc(j.status)}</span>
+      </div>
+      <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="job-meta">
+        ${meta.map((m) => `<span>${m}</span>`).join("")}
+        ${canCancel ? `<button class="ghost small-btn" data-cancel="${esc(j.id)}">Batal</button>` : ""}
+      </div>
+    </div>`;
+}
+
+async function refreshJobs() {
+  const { jobs } = await api("/api/jobs");
+  const box = $("#jobs");
+  box.innerHTML = jobs.map(jobCard).join("");
+  $("#jobs-empty").classList.toggle("hidden", jobs.length > 0);
+}
+
+async function refreshQueue() {
+  const { jobs } = await api("/api/queue");
+  const tbody = $("#queue tbody");
+  tbody.innerHTML = jobs.map((j) => `
+    <tr>
+      <td><span class="status ${esc(j.status)}">${esc(j.status)}</span>
+          <div class="note">${esc(j.mode || "auto")}</div></td>
+      <td class="url">${esc(j.url)}</td>
+      <td class="url">${esc(j.output_dir)}</td>
+      <td class="note">${esc(j.result_path || j.error || "")}</td>
+      <td><button class="ghost small-btn danger" data-remove="${esc(j.id)}">hapus</button></td>
+    </tr>`).join("");
+  $("#queue-empty").classList.toggle("hidden", jobs.length > 0);
+}
+
+/* event delegation untuk tombol per-baris */
+document.addEventListener("click", async (ev) => {
+  const chip = ev.target.closest && ev.target.closest(".chip");
+  const cancelId = ev.target.getAttribute && ev.target.getAttribute("data-cancel");
+  const removeId = ev.target.getAttribute && ev.target.getAttribute("data-remove");
+  try {
+    if (chip) {
+      applySourceChip(chip.getAttribute("data-src"));
+    } else if (cancelId) {
+      await api(`/api/jobs/${cancelId}/cancel`, { method: "POST" });
+      addLog(`batal diminta untuk ${cancelId}`);
+      await refreshJobs();
+    } else if (removeId) {
+      await api(`/api/queue/${removeId}`, { method: "DELETE" });
+      addLog(`job ${removeId} dihapus dari antrean`);
+      await refreshQueue();
+    }
+  } catch (e) {
+    addLog(e.message, "error");
+  }
+});
+
+/* ------------------------------------------------------------ poll */
+let jobsTimer = null, queueTimer = null;
+
+function startPolling() {
+  if (jobsTimer) return;
+  jobsTimer = setInterval(() => refreshJobs().catch(() => {}), 1000);
+  queueTimer = setInterval(() => refreshQueue().catch(() => {}), 2000);
+}
+function stopPolling() {
+  clearInterval(jobsTimer); jobsTimer = null;
+  clearInterval(queueTimer); queueTimer = null;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopPolling();
+  else { startPolling(); refreshJobs().catch(() => {}); }
+});
+
+/* ------------------------------------------------------------ boot */
+(async function boot() {
+  try {
+    renderHealth(await api("/api/health"));
+    renderRegistry(await api("/api/sources"));
+    await Promise.all([refreshJobs(), refreshQueue()]);
+    startPolling();
+    addLog("GUI siap");
+  } catch (e) {
+    addLog(`gagal memuat server: ${e.message}`, "error");
+  }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+})();

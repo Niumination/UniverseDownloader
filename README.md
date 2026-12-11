@@ -2,7 +2,7 @@
 
 **Universal downloader** — satu pintu unduh apa pun dari internet.
 Status repo: **M1 Core HTTP + M2 Source Adapters + M3 Extractor Engine +
-M4 TUI** (PRD `docs/PRD.md`, riset
+M4 TUI + M5 awal** (PRD `docs/PRD.md`, riset
 `docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`, laporan M2
 `docs/reports/2026-12-06-m2-source-adapters.md`, laporan M3
 `docs/reports/2026-12-06-m3-extractor-engine.md`, laporan M4
@@ -44,8 +44,15 @@ M4 TUI** (PRD `docs/PRD.md`, riset
   dan **SFTP** (`sftp://`, paramiko opsional, extra
   `universedownloader[sftp]`, resume dari `.part`, host key dari
   `known_hosts`; host baru hanya bila `USD_SFTP_TRUST_NEW=1`).
-- **Belum** (milestone berikutnya di PRD): torrent/magnet, cloud,
-  playlist multi-berkas, **browser extension**, GUI. Sumber itu
+- **M5 lanjutan (12 Des):** adapter **cloud** (Google Drive/Dropbox/
+  OneDrive/MediaFire/Pixeldrain/GoFile/Terabox lewat tautan langsung atau
+  extractor; Mega dilaporkan butuh klien khusus), **torrent/magnet**
+  (metadata dibaca sendiri; unduhan lewat engine `aria2c`/
+  `transmission-cli`/`webtorrent` bila terpasang), dan **GUI web lokal**
+  (FastAPI + PWA statis, `universedownloader web`, extra
+  `universedownloader[web]`) — stack yang sama dengan `anichin-dl`.
+- **Belum** (milestone berikutnya di PRD): shell native Tauri, playlist
+  multi-berkas, **browser extension**, scheduling. Sumber yang
   **dideteksi & dilaporkan**, belum diunduh.
 
 ## Install
@@ -67,9 +74,40 @@ universedownloader add https://example.com/a.zip https://example.com/b.zip -o ./
 universedownloader list
 universedownloader run            # proses antrean
 universedownloader clear
+
+# GUI web lokal (butuh extra web) — buka http://127.0.0.1:8765
+universedownloader web -o ./downloads --open
+
+# TUI Textual (butuh extra tui)
+universedownloader tui
 ```
 
 Header kustom (opt-in sesi kamu sendiri): `--header "Cookie: ..." --header "Referer: ..."`.
+
+## Sumber & mode
+
+`universedownloader sources` menampilkan registry sumber yang dipetakan per
+kategori (umum, video, arsip, galeri, feed, torrent, cloud, dev, jaringan,
+dewasa, drama). GUI web menampilkan kategori itu sebagai chip dan mode
+unduhan yang bisa dipilih: `auto`, `langsung`, `video`, `arsip`, `galeri`,
+`feed`, `git`, `torrent`, `cloud`, `jaringan`, `dewasa`.
+
+Registry bisa diperluas tanpa mengubah kode:
+`<output>/.universedownloader/sources.json` dengan bentuk
+`{"modes": {"nama": {"label": "...", "use_extractor": true}}, "sources": [{"id": "...", "label": "...", "category": "...", "mode": "...", "example": "..."}]}`.
+
+Matriks uji live 5 sumber (`scripts/uji_sumber.py`, 12 Des 2026) — **5/5 hijau**:
+
+| Sumber | Bukti |
+|---|---|
+| Archive.org (langsung) | `direct-file`, 590 B, 3.5 dtk |
+| Wikimedia (extractor) | `yt-dlp files=1`, 104.793 B, 5.6 dtk |
+| HLS (Apple bipbop 4x3) | 2 segmen, 3.7 MB, `partial=True`, 8.3 dtk |
+| DASH (akamai bbb) | 2 segmen, 9.5 MB, `partial=True`, 11.4 dtk |
+| Git (GitHub) | `git`, 13 B, 2.3 dtk |
+
+Probe drama China (Tencent) dan satu situs dewasa (XVideos) lolos lewat
+extractor; unduhan penuh dan situs lain belum diverifikasi.
 
 ## Test
 

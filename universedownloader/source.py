@@ -190,11 +190,9 @@ def _looks_like_dash(body: bytes) -> bool:
     return b"<mpd" in head
 
 
-# Sumber yang dikenali tapi BELUM diunduh (adapter milestone berikutnya).
-# HLS/DASH/FTP/FEED + scan halaman kini ditangani di download.py (M2).
-NOT_YET_DOWNLOADABLE = {
-    SourceKind.TORRENT, SourceKind.MAGNET,
-    SourceKind.SFTP, SourceKind.CLOUD, SourceKind.GIT,
-}
+# Sumber yang dikenali tetapi BELUM punya adapter. Setiap kind di sini
+# dilaporkan UnsupportedSource oleh download.py; adapter yang selesai
+# dihapus dari set ini dalam commit yang sama.
+NOT_YET_DOWNLOADABLE: set[SourceKind] = set()
 
 _WS = re.compile(r"\s+")
