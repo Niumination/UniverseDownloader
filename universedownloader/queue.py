@@ -27,6 +27,7 @@ class QueueJob:
     max_segments: int | None = None
     use_extractor: bool | None = None
     mode: str | None = None
+    rate_limit: float | None = None
     cookies: str | None = None
     status: JobStatus = "queued"
     added: float = field(default_factory=time.time)

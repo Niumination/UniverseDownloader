@@ -54,8 +54,8 @@ M4 TUI + M5 awal** (PRD `docs/PRD.md`, riset
   pratinjau media di GUI (thumbnail lewat proksi, poster video dari
   bingkai pertama via ffmpeg, pemutar inline untuk hasil unduhan).
 - **Belum** (milestone berikutnya di PRD): shell native Tauri, playlist
-  multi-berkas, **browser extension**, scheduling. Sumber yang
-  **dideteksi & dilaporkan**, belum diunduh.
+  multi-berkas, scheduling GUI, mirror di adapter sumber. Ekstensi
+  browser ada di `browser-extension/` (MV3, load unpacked).
 
 ## Install
 

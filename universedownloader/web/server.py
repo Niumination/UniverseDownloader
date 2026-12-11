@@ -31,7 +31,7 @@ import threading
 import time
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -42,10 +42,14 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..download import CancelToken, DownloadCancelled, DownloadError, UnsupportedSource, download
+from ..dedup import DedupIndex
 from ..discover import discover as discover_latest
+from ..mirrors import MirrorPool
 from ..probe import probe
 from ..queue import Queue
+from ..ratelimit import HostLimiter
 from ..registry import list_discover, mode_options, registry_json
+from ..scheduler import Scheduler
 from ..source import SourceKind, detect_kind_from_url
 from ..torrent import find_torrent_engine
 
@@ -160,6 +164,7 @@ class AddRequest(BaseModel):
     max_segments: int | None = None
     extractor: bool | None = None
     mode: str | None = None
+    rate_limit: float | None = Field(default=None, gt=0)
     cookies: str | None = None
 
 
@@ -169,6 +174,13 @@ class DirectRequest(AddRequest):
 
 class ProbeRequest(BaseModel):
     url: str
+
+
+class ScheduleRequest(BaseModel):
+    url: str
+    interval: str = "1h"
+    output: str | None = None
+    mode: str | None = None
 
 
 # ------------------------------------------------------------------ state
@@ -206,7 +218,13 @@ class WebState:
     def __init__(self, output_dir: str | Path):
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.queue = Queue(self.output_dir / ".universedownloader" / "queue.json")
+        base = self.output_dir / ".universedownloader"
+        self.queue = Queue(base / "queue.json")
+        self.dedup = DedupIndex(base / "dedup.json")
+        self.schedule = Scheduler(base / "schedule.json")
+        self.hosts = MirrorPool([], cooldown=120.0)
+        self.limiter: HostLimiter | None = None
+        self.limiter_rate: float | None = None
         self.jobs: dict[str, JobRecord] = {}
         self.tokens: dict[str, CancelToken] = {}
         self.lock = threading.Lock()
@@ -250,6 +268,7 @@ def _execute(state: WebState, rec: JobRecord, url: str, **opts) -> None:
             rec.path = res.path
             rec.downloaded = res.bytes
             rec.total = res.bytes
+        state.dedup.record(url, path=res.path)
     except DownloadCancelled:
         with state.lock:
             rec.status = "paused"
@@ -257,6 +276,7 @@ def _execute(state: WebState, rec: JobRecord, url: str, **opts) -> None:
         with state.lock:
             rec.status = "failed"
             rec.error = str(e)[:500]
+        state.dedup.forget(url)
     finally:
         with state.lock:
             rec.updated = time.time()
@@ -264,12 +284,25 @@ def _execute(state: WebState, rec: JobRecord, url: str, **opts) -> None:
 
 
 def _run_queue(state: WebState) -> None:
+    hosts = sorted({urlsplit(j.url).hostname or "" for j in state.queue.list("queued")})
+    with state.lock:
+        state.hosts = MirrorPool(hosts, cooldown=120.0)
     try:
         while True:
             pending = [j for j in state.queue.list("queued")]
             if not pending:
                 return
+            best = state.hosts.pick()
+            if best:
+                pending.sort(key=lambda j: 0 if (urlsplit(j.url).hostname or "") == best else 1)
             job = pending[0]
+            host = urlsplit(job.url).hostname or ""
+            if job.rate_limit:
+                with state.lock:
+                    if state.limiter is None or state.limiter_rate != job.rate_limit:
+                        state.limiter = HostLimiter(job.rate_limit)
+                        state.limiter_rate = job.rate_limit
+                state.limiter.wait(host)
             rec = state.job(job.url, job.output_dir)
             state.queue.update(job.id, status="downloading")
             use_ext = job.use_extractor
@@ -279,6 +312,10 @@ def _run_queue(state: WebState) -> None:
                      retry=job.retry, max_segments=job.max_segments,
                      use_extractor=use_ext, cookies=job.cookies,
                      filename=job.filename)
+            try:
+                state.hosts.report(host, rec.status == "completed")
+            except ValueError:
+                pass
             final = "completed" if rec.status == "completed" else (
                 "paused" if rec.status == "paused" else "failed")
             state.queue.update(job.id, status=final, result_path=rec.path,
@@ -423,16 +460,24 @@ def create_app(output_dir: str | Path = "./downloads") -> FastAPI:
     @app.post("/api/queue")
     def queue_add(req: AddRequest) -> dict:
         out = req.output or str(state.output_dir)
-        added = []
-        for url in req.urls:
+        existing = {j.url for j in state.queue.list()
+                    if j.status in ("queued", "downloading", "completed")}
+        added, skipped = [], []
+        for raw in req.urls:
+            url = raw.strip()
+            if url in existing or state.dedup.is_duplicate(url):
+                skipped.append(url)
+                continue
             job = state.queue.add(
-                url.strip(), output_dir=out, filename=req.name,
+                url, output_dir=out, filename=req.name,
                 connections=req.connections, retry=req.retry,
                 max_segments=req.max_segments, use_extractor=req.extractor,
-                mode=req.mode, cookies=req.cookies,
+                mode=req.mode, rate_limit=req.rate_limit, cookies=req.cookies,
             )
+            state.dedup.record(url)
+            existing.add(url)
             added.append(job.to_json())
-        return {"added": added}
+        return {"added": added, "skipped": skipped}
 
     @app.delete("/api/queue/{job_id}")
     def queue_remove(job_id: str) -> dict:
@@ -456,6 +501,47 @@ def create_app(output_dir: str | Path = "./downloads") -> FastAPI:
             state.runner = threading.Thread(target=_run_queue, args=(state,), daemon=True)
             state.runner.start()
         return {"started": True, "pending": len(pending)}
+
+    # ------------------------------------------------------------ jadwal
+    @app.get("/api/schedule")
+    def schedule_list(due_only: bool = False) -> dict:
+        return {"entries": [asdict(e) for e in state.schedule.list(due_only=due_only)]}
+
+    @app.post("/api/schedule")
+    def schedule_add(req: ScheduleRequest) -> dict:
+        try:
+            entry = state.schedule.add(req.url, req.interval,
+                                       output=req.output or str(state.output_dir),
+                                       mode=req.mode)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"entry": asdict(entry)}
+
+    @app.delete("/api/schedule/{entry_id}")
+    def schedule_remove(entry_id: str) -> dict:
+        if not state.schedule.remove(entry_id):
+            raise HTTPException(404, "jadwal tidak ada")
+        return {"removed": entry_id}
+
+    @app.post("/api/schedule/{entry_id}/done")
+    def schedule_done(entry_id: str) -> dict:
+        entry = state.schedule.mark_done(entry_id)
+        if entry is None:
+            raise HTTPException(404, "jadwal tidak ada")
+        return {"entry": asdict(entry)}
+
+    @app.post("/api/schedule/run")
+    def schedule_run() -> dict:
+        # Muat ulang dari disk: jadwal bisa diubah di luar proses ini.
+        with state.lock:
+            state.schedule = Scheduler(state.schedule.path)
+            due = state.schedule.due()
+        enqueued = []
+        for entry in due:
+            job = state.queue.add(entry.url, output_dir=entry.output, mode=entry.mode)
+            state.schedule.mark_done(entry.id)
+            enqueued.append(job.to_json())
+        return {"enqueued": enqueued}
 
     @app.post("/api/download")
     def download_now(req: DirectRequest) -> dict:

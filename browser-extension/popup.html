@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniverseDownloader Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="head">
+    <img class="logo" src="icons/icon48.png" alt="" width="36" height="36">
+    <div class="head-text">
+      <h1>UniverseDownloader</h1>
+      <p class="sub">bridge · tab aktif → antrean lokal</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="block">
+      <label for="tab-url">Tab aktif</label>
+      <p id="tab-url" class="url mono" title="">(membaca tab…)</p>
+    </section>
+
+    <section class="block">
+      <label for="server">Server GUI</label>
+      <input id="server" type="text" spellcheck="false" autocomplete="off"
+             placeholder="http://127.0.0.1:8765">
+      <p id="server-note" class="hint hidden"></p>
+    </section>
+
+    <section class="block">
+      <label for="mode">Mode</label>
+      <select id="mode">
+        <option value="auto" selected>auto — klasifikasi URL</option>
+        <option value="langsung">langsung — tautan / file</option>
+        <option value="video">video / streaming</option>
+        <option value="arsip">arsip</option>
+        <option value="galeri">galeri</option>
+        <option value="feed">feed / podcast</option>
+        <option value="dewasa">dewasa (18+)</option>
+      </select>
+    </section>
+
+    <button id="btn-add" class="primary" type="button">Tambah ke antrean</button>
+    <div id="status" class="status hidden" role="status" aria-live="polite"></div>
+  </main>
+
+  <footer class="foot">hanya 127.0.0.1 · server GUI harus berjalan</footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -173,6 +173,15 @@ def build_parser() -> argparse.ArgumentParser:
     di.add_argument("--limit", type=int, default=20)
     di.add_argument("--json", action="store_true")
 
+    sc = sub.add_parser("schedule", help="jadwal unduhan berulang")
+    sc.add_argument("action", choices=["add", "list", "due", "done", "remove", "enable", "disable"])
+    sc.add_argument("id", nargs="?", default=None)
+    sc.add_argument("--url", default=None)
+    sc.add_argument("--every", default="1h", help="interval: 30m, 2h, 1d, 90s")
+    sc.add_argument("-o", "--output", default="./downloads")
+    sc.add_argument("--mode", default=None)
+    sc.add_argument("--json", action="store_true")
+
     return p
 
 
@@ -182,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Dukung `universedownloader URL...` tanpa subcommand 'download'.
     known = {"download", "add", "list", "run", "clear", "probe", "tui", "web",
-             "sources", "discover", "--version", "-h", "--help"}
+             "sources", "discover", "schedule", "--version", "-h", "--help"}
     if argv and argv[0] not in known:
         argv = ["download"] + argv
 
@@ -269,6 +278,56 @@ def main(argv: list[str] | None = None) -> int:
                 dur = f" [{int(it.duration)}s]" if it.duration else ""
                 print(f"{(it.date or ''):<12} {(it.title or '')[:70]}{dur}")
                 print(f"  {it.url}")
+        return 0
+
+    if args.command == "schedule":
+        import time
+        from dataclasses import asdict
+
+        from .i18n import Translator, locale_from_env
+        from .scheduler import Scheduler
+        tr = Translator(locale_from_env())
+        sch = Scheduler(_queue_path(args.output).parent / "schedule.json")
+        act = args.action
+        if act == "add":
+            if not args.url:
+                print("--url wajib untuk schedule add", file=sys.stderr)
+                return 2
+            try:
+                entry = sch.add(args.url, args.every, output=args.output, mode=args.mode)
+            except ValueError as e:
+                print(str(e), file=sys.stderr)
+                return 2
+            _emit({"entry": asdict(entry)}, args.json)
+            if not args.json:
+                print(tr.t("queue.added"), entry.id, entry.url, f"tiap {entry.interval}s")
+            return 0
+        if act in ("list", "due"):
+            entries = [asdict(e) for e in sch.list(due_only=(act == "due"))]
+            _emit({"entries": entries}, args.json)
+            if not args.json:
+                if not entries:
+                    print(tr.t("queue.empty"))
+                for e in entries:
+                    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(e["next_run"]))
+                    print(f"{e['id']}  {'on ' if e['enabled'] else 'off'}  next={when}  {e['url']}")
+            return 0
+        if not args.id:
+            print("id wajib untuk aksi ini", file=sys.stderr)
+            return 2
+        if act == "done":
+            entry = sch.mark_done(args.id)
+        elif act == "remove":
+            entry = {"id": args.id} if sch.remove(args.id) else None
+        else:
+            entry = sch.enable(args.id, act == "enable")
+        if entry is None:
+            print(tr.t("error.not_found"), args.id, file=sys.stderr)
+            return 1
+        payload = asdict(entry) if hasattr(entry, "__dataclass_fields__") else entry
+        _emit({"entry": payload}, args.json)
+        if not args.json:
+            print(tr.t("done.label"), args.id)
         return 0
 
     q = Queue(_queue_path(args.output))

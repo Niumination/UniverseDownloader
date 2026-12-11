@@ -61,6 +61,10 @@ def test_queue_add_list_delete_clear(client):
     job = r.json()["added"][0]
     assert job["status"] == "queued"
 
+    dup = client.post("/api/queue", json={"urls": ["https://example.com/a.bin"]})
+    assert dup.json()["added"] == []
+    assert dup.json()["skipped"] == ["https://example.com/a.bin"]
+
     jobs = client.get("/api/queue").json()["jobs"]
     assert len(jobs) == 1
 
@@ -70,6 +74,36 @@ def test_queue_add_list_delete_clear(client):
     client.post("/api/queue", json={"urls": ["https://example.com/b.bin"]})
     assert client.post("/api/queue/clear").json() == {"cleared": True}
     assert client.get("/api/queue").json()["jobs"] == []
+
+
+def test_schedule_api(client, tmp_path):
+    r = client.post("/api/schedule", json={"url": "https://example.com/ep.bin",
+                                           "interval": "30m"})
+    assert r.status_code == 200
+    entry = r.json()["entry"]
+    assert entry["interval"] == 1800
+    assert len(client.get("/api/schedule").json()["entries"]) == 1
+
+    bad = client.post("/api/schedule", json={"url": "https://x/y", "interval": "nanti"})
+    assert bad.status_code == 400
+
+    # Jadwal baru belum jatuh tempo -> run tidak mengantrekan apa pun.
+    assert client.post("/api/schedule/run").json()["enqueued"] == []
+
+    # Majukan next_run ke masa lalu (seperti waktu berjalan), lalu run.
+    import json as _json
+    path = tmp_path / "out" / ".universedownloader" / "schedule.json"
+    data = _json.loads(path.read_text())
+    data[0]["next_run"] = 1.0
+    path.write_text(_json.dumps(data))
+    ran = client.post("/api/schedule/run")
+    assert ran.status_code == 200
+    assert len(ran.json()["enqueued"]) == 1
+    queued = client.get("/api/queue").json()["jobs"]
+    assert any(j["url"] == "https://example.com/ep.bin" for j in queued)
+
+    assert client.delete(f"/api/schedule/{entry['id']}").json() == {"removed": entry["id"]}
+    assert client.delete(f"/api/schedule/{entry['id']}").status_code == 404
 
 
 def test_queue_add_rejects_empty(client):
