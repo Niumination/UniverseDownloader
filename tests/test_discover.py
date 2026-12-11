@@ -95,10 +95,84 @@ def test_discover_ytdlp_failure(monkeypatch):
 
 def test_discover_dispatch(monkeypatch):
     calls = {}
-    monkeypatch.setattr(disc, "discover_feed", lambda url, limit: calls.setdefault("feed", url) or [])
-    monkeypatch.setattr(disc, "discover_archive", lambda q, limit: calls.setdefault("archive", q) or [])
-    monkeypatch.setattr(disc, "discover_ytdlp", lambda url, limit: calls.setdefault("ytdlp", url) or [])
+    item = disc.DiscoverItem(title="x", url="https://x/1", source="uji")
+
+    def rec(name):
+        def fn(*a, **kw):
+            calls[name] = a
+            return [item]
+        return fn
+
+    for name in ("discover_feed", "discover_archive", "discover_ytdlp", "discover_html"):
+        monkeypatch.setattr(disc, name, rec(name))
     disc.discover("https://contoh/feed.rss")
     disc.discover("https://archive.org/details/x", query="q")
     disc.discover("https://youtube.com/watch?v=1", method="ytdlp")
-    assert "feed" in calls and "archive" in calls and "ytdlp" in calls
+    assert "discover_feed" in calls
+    assert "discover_archive" in calls
+    assert "discover_ytdlp" in calls
+
+
+# ------------------------------------------------------- profil & html
+HTML_LISTING = """<html><body>
+  <a href="/wiki/File:Satu.ogg">Satu</a>
+  <a href="/wiki/File:Dua.ogg">Dua</a>
+  <a href="/wiki/File:Satu.ogg">Satu lagi</a>
+  <a href="/lain">Bukan media</a>
+</body></html>"""
+
+
+def test_profile_for():
+    from universedownloader.sites import profile_for
+    assert profile_for("https://commons.wikimedia.org/wiki/File:X").id == "wikimedia"
+    assert profile_for("https://www.pornhub.com/view_video.php?viewkey=x").id == "pornhub"
+    assert profile_for("https://v.qq.com/x/page/q.html").id == "tencent"
+    assert profile_for("https://contoh.example/x") is None
+
+
+def test_discover_html_listing(monkeypatch):
+    monkeypatch.setattr(
+        disc, "fetch_text",
+        lambda url, **kw: (HTML_LISTING, "https://commons.wikimedia.org/wiki/Category:Uji", 0))
+    items = disc.discover_html("https://commons.wikimedia.org/wiki/Category:Uji",
+                               limit=5, pattern=r"/wiki/File:[^?#]+")
+    assert [i.title for i in items] == ["Satu", "Dua"]
+    assert items[0].url == "https://commons.wikimedia.org/wiki/File:Satu.ogg"
+    assert items[0].source == "html"
+
+
+def test_discover_html_rejects_page_without_items(monkeypatch):
+    monkeypatch.setattr(disc, "fetch_text", lambda url, **kw: ("<p>kosong</p>", url, 0))
+    with pytest.raises(ValueError):
+        disc.discover_html("https://contoh/halaman")
+
+
+def test_discover_falls_back_to_html(monkeypatch):
+    monkeypatch.setattr(disc, "discover_ytdlp",
+                        lambda url, limit: (_ for _ in ()).throw(RuntimeError("yt-dlp gagal")))
+    monkeypatch.setattr(
+        disc, "discover_html",
+        lambda url, limit, pattern=None: [
+            disc.DiscoverItem(title="T", url="https://x/1", source="html")])
+    items = disc.discover("https://www.pornhub.com/model/x")
+    assert items[0].extra.get("metode") == "html"
+
+
+def test_discover_feed_first_for_feed_url(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        disc, "discover_feed",
+        lambda url, limit: calls.append("feed") or [
+            disc.DiscoverItem(title="F", url="https://x/f", source="feed")])
+    monkeypatch.setattr(disc, "discover_ytdlp", lambda url, limit: calls.append("ytdlp") or [])
+    disc.discover("https://contoh/podcast.rss")
+    assert calls[0] == "feed"
+
+
+def test_discover_all_methods_fail(monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("gagal")
+    for name in ("discover_ytdlp", "discover_html", "discover_feed"):
+        monkeypatch.setattr(disc, name, boom)
+    with pytest.raises(RuntimeError):
+        disc.discover("https://contoh.example/x")

@@ -13,17 +13,20 @@ default. Tanpa jaringan item kosong/kesalahan dilaporkan apa adanya.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin
 
+from .sites import GENERIC_MEDIA_RE, profile_for
 from .streams import fetch_text
 
 __all__ = ["DiscoverItem", "discover", "discover_feed", "discover_archive",
-           "discover_ytdlp", "detect_method"]
+           "discover_ytdlp", "discover_html", "detect_method"]
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
@@ -202,12 +205,96 @@ def detect_method(url: str) -> str:
     return "ytdlp"
 
 
+# ------------------------------------------------------------------- html
+class _LinkParser(HTMLParser):
+    """Kumpulkan tautan <a> yang cocok dengan pola item listing."""
+
+    def __init__(self, base: str, pattern: re.Pattern[str]):
+        super().__init__()
+        self.base = base
+        self.pattern = pattern
+        self.links: list[tuple[str, str]] = []
+        self._href: str | None = None
+        self._text: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = dict(attrs).get("href")
+        if not href:
+            return
+        full = urljoin(self.base, href)
+        if self.pattern.search(full):
+            self._href = full
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._href is not None:
+            title = " ".join("".join(self._text).split()) or self._href
+            self.links.append((title, self._href))
+            self._href = None
+
+
+def discover_html(url: str, limit: int = DEFAULT_LIMIT, *,
+                  pattern: str | None = None) -> list[DiscoverItem]:
+    """Scan halaman listing HTML: tautan item (pola profil atau media umum)."""
+    text, final, _ = fetch_text(url, timeout=25, retry=1)
+    parser = _LinkParser(final, re.compile(pattern or GENERIC_MEDIA_RE, re.IGNORECASE))
+    parser.feed(text)
+    items: list[DiscoverItem] = []
+    seen: set[str] = set()
+    for title, link in parser.links:
+        if link in seen or link.rstrip("/") == final.rstrip("/"):
+            continue
+        seen.add(link)
+        items.append(DiscoverItem(title=title, url=link, source="html"))
+        if len(items) >= _limit(limit):
+            break
+    if not items:
+        raise ValueError(f"tidak ada tautan item yang cocok di {url}")
+    return items
+
+
+def _ladder(url: str, method: str | None) -> list[str]:
+    """Urutan metode: utama (profil/jenis URL) lalu cadangan struktur lain."""
+    if method:
+        return [method]
+    prof = profile_for(url)
+    primary = prof.discover if prof else detect_method(url)
+    order = [primary]
+    for m in (detect_method(url), "ytdlp", "html", "feed"):
+        if m not in order:
+            order.append(m)
+    return order
+
+
 def discover(url: str, limit: int = DEFAULT_LIMIT, *, method: str | None = None,
              query: str | None = None) -> list[DiscoverItem]:
-    """Temukan item terbaru dari satu sumber."""
-    method = method or detect_method(url)
-    if method == "archive":
-        return discover_archive(query or "mediatype:(movies)", limit)
-    if method == "feed":
-        return discover_feed(url, limit)
-    return discover_ytdlp(url, limit)
+    """Temukan item terbaru dari satu sumber, adaptif antar metode."""
+    errors: list[str] = []
+    prof = profile_for(url)
+    for m in _ladder(url, method):
+        try:
+            if m == "archive":
+                items = discover_archive(query or "mediatype:(movies)", limit)
+            elif m == "feed":
+                items = discover_feed(url, limit)
+            elif m == "html":
+                items = discover_html(url, limit,
+                                      pattern=prof.listing_re if prof else None)
+            else:
+                items = discover_ytdlp(url, limit)
+        except (ValueError, RuntimeError, OSError) as e:
+            errors.append(f"{m}: {e}")
+            continue
+        if items:
+            for it in items:
+                it.extra.setdefault("metode", m)
+            return items
+        errors.append(f"{m}: kosong")
+    raise RuntimeError(
+        f"semua metode gagal untuk {url} -> " + "; ".join(errors)[:500])

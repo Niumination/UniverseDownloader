@@ -119,6 +119,11 @@ Kartu **Terbaru** di GUI (dan `universedownloader discover <url>`) menarik
 (YouTube, drama, situs dewasa). Trending YouTube tidak lagi bisa
 dienumerasi; unggahan terbaru channel/playlist bisa.
 
+Struktur situs yang berbeda ditangani adaptif: profil per situs
+(`sites.py`) menentukan metode utama dan pola tautan listing, lalu
+`discover` mencoba yt-dlp -> scan HTML -> feed sampai ada hasil, dan
+melaporkan semua kegagalan bila tidak ada yang cocok.
+
 ## Test
 
 ```bash

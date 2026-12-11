@@ -254,11 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "discover":
-        from .discover import detect_method, discover
+        from .discover import discover
         method = None if args.method == "auto" else args.method
         try:
-            items = discover(args.url, limit=args.limit,
-                             method=method or detect_method(args.url),
+            items = discover(args.url, limit=args.limit, method=method,
                              query=args.query)
         except (ValueError, RuntimeError, OSError) as e:
             print(f"gagal: {e}", file=sys.stderr)

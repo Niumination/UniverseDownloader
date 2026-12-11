@@ -31,7 +31,8 @@ def test_registry_json_shape():
     assert set(reg) == {"modes", "sources", "categories", "discover"}
     assert any(m["id"] == "auto" for m in reg["modes"])
     assert any(c["id"] == "arsip" for c in reg["categories"])
-    assert any(p["method"] == "ytdlp" for p in reg["discover"])
+    assert any(p["method"] == "archive" for p in reg["discover"])
+    assert any(p["method"] == "auto" for p in reg["discover"])
 
 
 def test_custom_registry_extends(tmp_path):

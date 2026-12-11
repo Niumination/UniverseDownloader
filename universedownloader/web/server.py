@@ -344,8 +344,10 @@ def create_app(output_dir: str | Path = "./downloads") -> FastAPI:
         if not target and p["method"] != "archive":
             raise HTTPException(400, "URL sumber kosong untuk preset ini")
         try:
-            items = discover_latest(target or "https://archive.org", limit=limit,
-                                    method=p["method"], query=query or p.get("query"))
+            items = discover_latest(
+                target or "https://archive.org", limit=limit,
+                method=None if p["method"] == "auto" else p["method"],
+                query=query or p.get("query"))
         except (ValueError, RuntimeError, OSError) as e:
             raise HTTPException(502, str(e)) from e
         return {"preset": preset, "items": [i.to_json() for i in items],
