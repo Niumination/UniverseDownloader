@@ -107,6 +107,10 @@ SOURCES: list[dict] = [
     # dewasa
     _src("adult-generic", "Situs dewasa (dukungan yt-dlp)", "dewasa", "dewasa",
          note="18+; hanya konten legal dan bebas unduh."),
+    _src("missav", "MissAV (JAV)", "dewasa", "dewasa",
+         "https://missav.ws/ja/new", hosts=("missav.ws",),
+         note="Cloudflare memblokir akses otomatis (403/challenge); butuh sesi browser manusia.",
+         status="terbatas"),
     _src("pornhub", "Pornhub", "dewasa", "dewasa", hosts=("pornhub.com",), status="terbatas"),
     _src("xvideos", "XVideos", "dewasa", "dewasa", hosts=("xvideos.com",), status="terbatas",
          note="probe live lolos 12 Des; unduhan penuh belum diuji."),

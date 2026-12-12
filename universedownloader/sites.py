@@ -61,6 +61,9 @@ PROFILES: tuple[SiteProfile, ...] = (
                 listing_re=r"/video[0-9a-z]+/"),
     SiteProfile("redtube", "RedTube", ("redtube.com",), discover="ytdlp",
                 listing_re=r"/\d{5,}"),
+    SiteProfile("missav", "MissAV (JAV)", ("missav.ws",), discover="ytdlp",
+                listing_re=r"/[a-z]{2}/[a-z0-9_]+",
+                note="Cloudflare memblokir akses otomatis (403/challenge)."),
 )
 
 _BY_HOST = {h: p for p in PROFILES for h in p.hosts}
