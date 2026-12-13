@@ -1,12 +1,13 @@
 # UniverseDownloader
 
 **Universal downloader** — satu pintu unduh apa pun dari internet.
-Status repo: **M1 Core HTTP + M2 Source Adapters + M3 Extractor Engine +
-M4 TUI + M5 awal** (PRD `docs/PRD.md`, riset
-`docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`, laporan M2
-`docs/reports/2026-12-06-m2-source-adapters.md`, laporan M3
-`docs/reports/2026-12-06-m3-extractor-engine.md`, laporan M4
-`docs/reports/2026-12-06-m4-tui.md`).
+Status repo: **M1–M4 selesai; M5 inti selesai; M6 sebagian** (PRD `docs/PRD.md`).
+M5: adapter git/SFTP/cloud/torrent, Batal/Pause, rate limit, dedup, i18n,
+CI, packaging rilis. M6: GUI web (FastAPI + PWA), ekstensi browser,
+scheduler, mirror/host health. Sisa: shell native Tauri, playlist
+multi-berkas, engine torrent eksternal. Laporan per milestone ada di
+`docs/reports/` (riset awal
+`docs/reports/2026-12-03-riset-idm-uc-browser-downloader.md`).
 
 ## M1 (terpasang)
 
@@ -53,9 +54,10 @@ M4 TUI + M5 awal** (PRD `docs/PRD.md`, riset
   `universedownloader[web]`) — stack yang sama dengan `anichin-dl`;
   pratinjau media di GUI (thumbnail lewat proksi, poster video dari
   bingkai pertama via ffmpeg, pemutar inline untuk hasil unduhan).
-- **Belum** (milestone berikutnya di PRD): shell native Tauri, playlist
-  multi-berkas, scheduling GUI, mirror di adapter sumber. Ekstensi
-  browser ada di `browser-extension/` (MV3, load unpacked).
+- **Sisa** (belum): shell native Tauri, playlist multi-berkas, engine
+  torrent eksternal (tidak terpasang di mesin pengembang), unduhan penuh
+  per situs drama/dewasa, gallery-dl live end-to-end. Ekstensi browser
+  ada di `browser-extension/` (MV3, load unpacked).
 
 ## Install
 
