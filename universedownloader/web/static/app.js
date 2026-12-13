@@ -2,7 +2,6 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
-const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 /* ------------------------------------------------------------ util */
 function fmtBytes(n) {
@@ -15,13 +14,13 @@ function fmtBytes(n) {
 }
 
 function fmtSpeed(bps) {
-  if (!bps || bps <= 0) return "";
-  return `${fmtBytes(bps)}/s`;
+  return bps && bps > 0 ? `${fmtBytes(bps)}/s` : "";
 }
 
-function fmtTime(ts) {
-  if (!ts) return "";
-  return new Date(ts * 1000).toLocaleTimeString();
+function fmtDur(s) {
+  if (!s) return "";
+  const m = Math.floor(s / 60), ss = Math.round(s % 60);
+  return m ? `${m}m ${ss}s` : `${ss}s`;
 }
 
 function esc(s) {
@@ -37,6 +36,18 @@ function addLog(msg, level = "info") {
   while (logLines.length > 300) logLines.shift();
   logEl.textContent = logLines.join("\n");
   logEl.scrollTop = logEl.scrollHeight;
+}
+
+const toastBox = $("#toasts");
+function toast(msg, level = "info") {
+  const el = document.createElement("div");
+  el.className = `toast ${level}`;
+  el.textContent = msg;
+  toastBox.appendChild(el);
+  setTimeout(() => {
+    el.classList.add("out");
+    setTimeout(() => el.remove(), 400);
+  }, 4200);
 }
 
 /* ------------------------------------------------------------ api */
@@ -60,14 +71,12 @@ let discoverPresets = [];
 
 function renderRegistry(reg) {
   registry = reg;
-  const sel = $("#mode");
-  sel.innerHTML = reg.modes.map((m) =>
+  $("#mode").innerHTML = reg.modes.map((m) =>
     `<option value="${esc(m.id)}" title="${esc(m.note || "")}">${esc(m.label)}</option>`
   ).join("");
   $("#chips").innerHTML = reg.sources.map((s) =>
     `<span class="chip ${esc(s.status || "belum")}" data-src="${esc(s.id)}" ` +
-    `title="${esc(s.note || s.label)}">` +
-    `<span class="dot"></span>${esc(s.label)}</span>`
+    `title="${esc(s.note || s.label)}"><span class="dot"></span>${esc(s.label)}</span>`
   ).join("");
   renderDiscover(reg);
 }
@@ -88,33 +97,6 @@ function syncDiscoverPreset() {
 }
 
 $("#disc-preset").addEventListener("change", syncDiscoverPreset);
-
-function fmtDur(s) {
-  if (!s) return "";
-  const m = Math.floor(s / 60), ss = Math.round(s % 60);
-  return m ? `${m}m ${ss}s` : `${ss}s`;
-}
-
-function renderDiscoverList(items) {
-  const box = $("#disc-list");
-  if (!items.length) {
-    box.innerHTML = `<p class="empty">tidak ada item terbaru.</p>`;
-    return;
-  }
-  box.innerHTML = items.map((it) => `
-    <div class="disc-item">
-      ${it.thumbnail
-        ? `<img src="${remoteThumb(it.thumbnail)}" loading="lazy" alt="">`
-        : `<span class="disc-nothumb"></span>`}
-      <div class="disc-meta">
-        <div class="disc-title" title="${esc(it.title)}">${esc(it.title)}</div>
-        <div class="note">${[it.date, fmtDur(it.duration), it.source]
-          .filter(Boolean).map(esc).join(" · ")}</div>
-        <div class="note url">${esc(it.url)}</div>
-      </div>
-      <button class="ghost small-btn" data-add-url="${esc(it.url)}">+ antrean</button>
-    </div>`).join("");
-}
 
 function applySourceChip(id) {
   const src = registry && registry.sources.find((s) => s.id === id);
@@ -146,7 +128,7 @@ function withBusy(btn, fn) {
   return async (...args) => {
     btn.disabled = true;
     try { await fn(...args); }
-    catch (e) { addLog(e.message, "error"); }
+    catch (e) { addLog(e.message, "error"); toast(e.message, "error"); }
     finally { btn.disabled = false; }
   };
 }
@@ -198,23 +180,38 @@ $("#btn-probe").addEventListener("click", withBusy($("#btn-probe"), async () => 
 }));
 
 $("#btn-add").addEventListener("click", withBusy($("#btn-add"), async () => {
-  const req = readForm();
-  const r = await api("/api/queue", { method: "POST", body: JSON.stringify(req) });
-  addLog(`${r.added.length} URL masuk antrean`);
+  const r = await api("/api/queue", { method: "POST", body: JSON.stringify(readForm()) });
+  const n = r.added.length, skip = (r.skipped || []).length;
+  addLog(`${n} URL masuk antrean${skip ? `, ${skip} duplikat dilewati` : ""}`);
+  toast(`${n} URL masuk antrean${skip ? ` (${skip} duplikat)` : ""}`, "ok");
   await refreshQueue();
 }));
 
 $("#btn-download").addEventListener("click", withBusy($("#btn-download"), async () => {
-  const req = readForm();
-  const r = await api("/api/download", { method: "POST", body: JSON.stringify(req) });
+  const r = await api("/api/download", { method: "POST", body: JSON.stringify(readForm()) });
   addLog(`${r.jobs.length} unduhan dimulai sekarang`);
+  toast(`${r.jobs.length} unduhan dimulai`, "ok");
   await refreshJobs();
 }));
 
 $("#btn-run").addEventListener("click", withBusy($("#btn-run"), async () => {
   const r = await api("/api/queue/run", { method: "POST" });
   addLog(r.started ? `runner antrean jalan (${r.pending} job)` : "antrean kosong");
+  toast(r.started ? `runner jalan: ${r.pending} job` : "antrean kosong");
   await refreshQueue();
+}));
+
+$("#btn-clear-queue").addEventListener("click", withBusy($("#btn-clear-queue"), async () => {
+  await api("/api/queue/clear", { method: "POST" });
+  addLog("antrean dikosongkan");
+  toast("antrean dikosongkan");
+  await refreshQueue();
+}));
+
+$("#btn-clear-jobs").addEventListener("click", withBusy($("#btn-clear-jobs"), async () => {
+  const r = await api("/api/jobs/clear", { method: "POST" });
+  addLog(`${r.cleared} riwayat job dibersihkan`);
+  await refreshJobs();
 }));
 
 $("#btn-discover").addEventListener("click", withBusy($("#btn-discover"), async () => {
@@ -230,35 +227,41 @@ $("#btn-discover").addEventListener("click", withBusy($("#btn-discover"), async 
   addLog(`${r.count} item terbaru dimuat`);
 }));
 
-$("#btn-clear-queue").addEventListener("click", withBusy($("#btn-clear-queue"), async () => {
-  await api("/api/queue/clear", { method: "POST" });
-  addLog("antrean dikosongkan");
-  await refreshQueue();
-}));
-
-$("#btn-clear-jobs").addEventListener("click", withBusy($("#btn-clear-jobs"), async () => {
-  const r = await api("/api/jobs/clear", { method: "POST" });
-  addLog(`${r.cleared} riwayat job dibersihkan`);
-  await refreshJobs();
-}));
+function renderDiscoverList(items) {
+  const box = $("#disc-list");
+  if (!items.length) {
+    box.innerHTML = `<p class="empty">tidak ada item terbaru.</p>`;
+    return;
+  }
+  box.innerHTML = items.map((it) => `
+    <div class="disc-item">
+      ${it.thumbnail
+        ? `<img src="${remoteThumb(it.thumbnail)}" loading="lazy" alt="">`
+        : `<span class="disc-nothumb"></span>`}
+      <div class="disc-meta">
+        <div class="disc-title" title="${esc(it.title)}">${esc(it.title)}</div>
+        <div class="note">${[it.date, fmtDur(it.duration), it.source]
+          .filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="note url">${esc(it.url)}</div>
+      </div>
+      <button class="ghost small-btn" data-add-url="${esc(it.url)}">+ antrean</button>
+    </div>`).join("");
+}
 
 /* ------------------------------------------------------------ render */
-let lastHealth = null;
-
 function renderHealth(h) {
-  lastHealth = h;
-  $("#version").textContent = `v${h.version}`;
-  $("#engine-badge").textContent = `torrent engine: ${h.torrent_engine || "tidak ada"}`;
-  $("#out-badge").textContent = `output: ${h.output_dir}`;
+  $("#version").innerHTML = `<span class="dot"></span>v${esc(h.version)}`;
+  $("#engine-badge").innerHTML =
+    `<svg class="ico"><use href="#i-torrent"/></svg>engine: ${esc(h.torrent_engine || "tidak ada")}`;
+  $("#out-badge").innerHTML =
+    `<svg class="ico"><use href="#i-folder"/></svg>${esc(h.output_dir)}`;
   if (!$("#output").value) $("#output").value = h.output_dir;
-  if (!$("#output").placeholder || $("#output").placeholder === "./downloads") {
-    $("#output").placeholder = h.output_dir;
-  }
 }
 
 function jobCard(j) {
   const total = j.total || 0;
-  const pct = total > 0 ? Math.min(100, (j.downloaded / total) * 100) : (j.status === "completed" ? 100 : 0);
+  const pct = total > 0 ? Math.min(100, (j.downloaded / total) * 100)
+    : (j.status === "completed" ? 100 : 0);
   const cls = j.status === "completed" ? "done" : j.status === "failed" ? "fail" : "";
   const meta = [];
   meta.push(`${fmtBytes(j.downloaded)}${j.total ? ` / ${fmtBytes(j.total)}` : ""}`);
@@ -316,8 +319,7 @@ async function fillJobPreview(j) {
 
 async function refreshJobs() {
   const { jobs } = await api("/api/jobs");
-  const box = $("#jobs");
-  box.innerHTML = jobs.map(jobCard).join("");
+  $("#jobs").innerHTML = jobs.map(jobCard).join("");
   $("#jobs-empty").classList.toggle("hidden", jobs.length > 0);
   jobs.filter((j) => j.status === "completed" && j.path)
       .forEach((j) => { fillJobPreview(j).catch(() => {}); });
@@ -325,8 +327,7 @@ async function refreshJobs() {
 
 async function refreshQueue() {
   const { jobs } = await api("/api/queue");
-  const tbody = $("#queue tbody");
-  tbody.innerHTML = jobs.map((j) => `
+  $("#queue tbody").innerHTML = jobs.map((j) => `
     <tr>
       <td><span class="status ${esc(j.status)}">${esc(j.status)}</span>
           <div class="note">${esc(j.mode || "auto")}</div></td>
@@ -351,6 +352,7 @@ document.addEventListener("click", async (ev) => {
       await api("/api/queue", { method: "POST", body: JSON.stringify({
         urls: [addUrl], mode: $("#mode").value || null }) });
       addLog(`masuk antrean: ${addUrl}`);
+      toast("masuk antrean", "ok");
       await refreshQueue();
     } else if (cancelId) {
       await api(`/api/jobs/${cancelId}/cancel`, { method: "POST" });
@@ -363,6 +365,18 @@ document.addEventListener("click", async (ev) => {
     }
   } catch (e) {
     addLog(e.message, "error");
+    toast(e.message, "error");
+  }
+});
+
+/* pintasan papan tombol */
+document.addEventListener("keydown", (ev) => {
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (ev.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(tag)) {
+    ev.preventDefault();
+    $("#urls").focus();
+  } else if (ev.key === "Escape") {
+    document.activeElement && document.activeElement.blur();
   }
 });
 
@@ -394,6 +408,7 @@ document.addEventListener("visibilitychange", () => {
     addLog("GUI siap");
   } catch (e) {
     addLog(`gagal memuat server: ${e.message}`, "error");
+    toast(`gagal memuat server: ${e.message}`, "error");
   }
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
